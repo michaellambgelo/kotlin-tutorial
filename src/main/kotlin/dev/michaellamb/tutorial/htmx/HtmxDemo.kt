@@ -193,7 +193,7 @@ ul { margin:0; padding-left:18px; }
  * Measured in-browser against htmx 2.0.4 on 2026-09-18: the second case fell back to innerHTML, so
  * htmx matches swap styles case-sensitively and "innerHtml" is genuinely unrecognised.
  *
- * Present in Ktor 3.5.0 (what this service runs) and still on Ktor's main branch after 3.6.0.
+ * Present since Ktor 3.5.0 and still on Ktor's main branch after 3.6.0 (this service runs 3.5.2).
  * Harmless today because the fallback coincides with the intent; it breaks if htmx ever changes its
  * default, and the rendered attribute is misleading to anyone reading the HTML. Worth a YouTrack
  * issue. Use the literal "innerHTML" until it is fixed; the other HxSwap constants are correct.

@@ -8,7 +8,7 @@ import org.sqlite.SQLiteDataSource
 import java.io.File
 
 // Owns the SQLite connection + schema for /notes. connect() is called once per Application (from
-// plugins/Routing.kt) and returns a Database handle that NoteRepository runs its transactions on.
+// plugins/Dependencies.kt) and returns a Database handle that NoteRepository runs its transactions on.
 object NotesDatabase {
     // Default lives under build/ (gitignored) so dev runs never commit a DB file. The container
     // overrides via NOTES_DB_PATH=/app/data/notes.db (a mounted volume); tests override via the

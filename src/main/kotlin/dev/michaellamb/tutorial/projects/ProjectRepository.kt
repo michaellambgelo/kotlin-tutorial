@@ -124,7 +124,7 @@ class ProjectRepository(private val db: Database) {
 
     // Insert the current /about projects on first run (empty table) so the widget has content
     // immediately after deploy, preserving what the static page showed. Blocking transaction —
-    // called once at startup from configureRouting(), before the server accepts requests. If all
+    // called once at startup from configureDependencies(), before the server accepts requests. If all
     // projects are later deleted via admin, a redeploy re-seeds them; acceptable for this service.
     fun seedDefaults() = transaction(db) {
         if (!ProjectsTable.selectAll().empty()) return@transaction

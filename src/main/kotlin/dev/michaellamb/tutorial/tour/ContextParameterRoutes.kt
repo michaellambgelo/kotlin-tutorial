@@ -4,7 +4,7 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 
-// Kotlin: context parameters (2.2 preview — needs -Xcontext-parameters, see build.gradle.kts).
+// Kotlin: context parameters (a 2.2 preview behind -Xcontext-parameters; on by default since 2.4).
 // The problem they solve: something is needed by a whole call tree but is not what any function is
 // *about*. A logger, a tenant, a transaction, a request id. The usual options are both bad —
 // thread a parameter through every signature, or reach for a global/ThreadLocal.
@@ -70,7 +70,7 @@ fun Route.contextParameterRoutes() {
                     "context(name: T)" to "named, several allowed, function still called normally",
                     "T.() -> Unit receiver" to "exactly one, anonymous `this`, call looks like a member",
                 ),
-                "status" to "preview in Kotlin 2.2 — opt in with -Xcontext-parameters; replaced -Xcontext-receivers",
+                "status" to "on by default since Kotlin 2.4 (a 2.2 preview behind -Xcontext-parameters); replaced -Xcontext-receivers",
             ),
         )
     }
