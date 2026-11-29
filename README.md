@@ -67,7 +67,7 @@ Deployed to `node5` of the homelab Pi cluster, reachable at `https://kotlin-tuto
 | `GET /tour/type-alias` | `typealias` is a name, not a type — the contrast with value classes |
 | `GET /tour/recursion` | `tailrec` as a checked claim, nested vs `inner` classes |
 | `GET /tour/contracts` | how `isNullOrBlank()` smart-casts — telling the compiler what a function proved |
-| `GET /tour/context-parameters` | context parameters (on by default since Kotlin 2.4) — implicit, named dependencies for a call tree |
+| `GET /tour/context-parameters` | context parameters (no compiler flag needed on Kotlin 2.4) — implicit, named dependencies for a call tree |
 | `GET /tour/reflection` | `KClass`, `memberProperties`, callable references |
 | `GET /tour/java-interop` | platform types (`String!`), `@JvmStatic`/`@JvmOverloads` |
 

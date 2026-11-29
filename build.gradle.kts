@@ -15,8 +15,8 @@ application {
 kotlin {
     jvmToolchain(21)
     // No compiler flags: context parameters (/tour/context-parameters) were a 2.2 preview behind
-    // -Xcontext-parameters, and are on by default from language version 2.4 — the compiler now
-    // warns that the flag is redundant.
+    // -Xcontext-parameters. On language version 2.4 they need no flag — the compiler warns that it
+    // is redundant. (Which release first enabled them by default was not checked.)
 }
 
 repositories {
