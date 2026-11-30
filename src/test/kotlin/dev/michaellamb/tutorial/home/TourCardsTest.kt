@@ -3,6 +3,7 @@ package dev.michaellamb.tutorial.home
 import dev.michaellamb.tutorial.catalog.chapterCards
 import dev.michaellamb.tutorial.catalog.tourChapters
 import dev.michaellamb.tutorial.catalog.tourEndpoints
+import dev.michaellamb.tutorial.htmx.TOUR_RUN_SCRIPT
 import dev.michaellamb.tutorial.module
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -105,7 +106,13 @@ class TourCardsTest {
     @Test
     fun `the extension is served, and is the only script besides htmx`() = testApplication {
         application { module() }
-        val js = client.get("/assets/js/tour-run.js")
+        // The URL the pages link to carries a hash of the file, so an edit is a new URL — the
+        // public edge rewrites the origin's no-cache into hours of browser cache.
+        val expected = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(java.io.File("src/main/resources/static/js/tour-run.js").readBytes())
+            .joinToString("") { "%02x".format(it) }.take(10)
+        assertEquals("/assets/js/tour-run.js?v=$expected", TOUR_RUN_SCRIPT)
+        val js = client.get(TOUR_RUN_SCRIPT)
         assertEquals(HttpStatusCode.OK, js.status)
         assertContains(js.bodyAsText(), "htmx.defineExtension('tour-run'")
         // Its name has no version, so a day-long cache would serve yesterday's script against

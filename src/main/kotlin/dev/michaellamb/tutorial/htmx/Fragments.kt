@@ -21,6 +21,7 @@ import kotlinx.html.div
 import kotlinx.html.meta
 import kotlinx.html.script
 import kotlinx.html.stream.createHTML
+import java.security.MessageDigest
 
 /** Vendored and pinned: served from this service (`/assets`), so no page depends on a CDN. */
 const val HTMX_SCRIPT = "/assets/js/htmx-2.0.11.min.js"
@@ -35,8 +36,24 @@ private const val HTMX_CONFIG =
     """{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},""" +
         """{"code":"422","swap":true},{"code":"[45]..","swap":false,"error":true}]}"""
 
-/** The tour cards' htmx extension — see the comment at the top of the file itself. */
-const val TOUR_RUN_SCRIPT = "/assets/js/tour-run.js"
+private const val TOUR_RUN_RESOURCE = "static/js/tour-run.js"
+
+/**
+ * The tour cards' htmx extension — see the comment at the top of the file itself.
+ *
+ * Its name carries no version, so its URL carries a hash of its content: edit the file and every
+ * page links to a new URL. The origin already answers `no-cache` (plugins/Http.kt), but Cloudflare
+ * rewrites that to a four-hour browser cache on the public site, so the header alone is not enough.
+ *
+ * Kotlin note: `by lazy` (see /tour/property-delegates) — hashed once, on first use.
+ */
+val TOUR_RUN_SCRIPT: String by lazy {
+    val bytes = checkNotNull(object {}.javaClass.classLoader.getResourceAsStream(TOUR_RUN_RESOURCE)) {
+        "$TOUR_RUN_RESOURCE is missing from the classpath"
+    }.use { it.readBytes() }
+    val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    "/assets/js/tour-run.js?v=${hash.take(10)}"
+}
 
 /**
  * [tourCards] adds the extension the tour cards' Run controls need. `defer` on both: deferred
