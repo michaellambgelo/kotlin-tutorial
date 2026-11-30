@@ -11,7 +11,6 @@ import com.fasterxml.jackson.annotation.JsonProperty
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
@@ -29,12 +28,8 @@ import kotlinx.html.th
 import kotlinx.html.thead
 import kotlinx.html.tr
 import kotlinx.html.unsafe
-import java.time.Duration
 
-private val steamApiKey: String? = System.getenv("STEAM_API_KEY")?.takeIf { it.isNotBlank() }
-private val steamId: String? = System.getenv("STEAM_ID")?.takeIf { it.isNotBlank() }
-private const val CACHE_KEY = "steam"
-private val TTL: Duration = Duration.ofSeconds(60)
+internal val GAMES = CacheKey<List<SteamGame>>("games")
 private val mapper = jacksonObjectMapper()
 
 @JsonIgnoreProperties(ignoreUnknown = true)
@@ -71,16 +66,13 @@ internal fun steamStoreUrl(appid: Int): String = "https://store.steampowered.com
 internal fun steamIconUrl(appid: Int, iconHash: String?): String? =
     iconHash?.let { "https://media.steampowered.com/steamcommunity/public/images/apps/$appid/$it.jpg" }
 
-fun Route.steamWidget(client: HttpClient, cache: WidgetCache) {
+fun Route.steamWidget(sources: WidgetSources) {
     get("/steam") {
-        if (steamApiKey == null || steamId == null) {
+        if (!sources.config.steamConfigured) {
             call.respondText(unconfiguredFragment(), ContentType.Text.Html)
             return@get
         }
-        val html = cache.getOrCompute(CACHE_KEY, TTL) {
-            renderSteam(fetchRecentGames(client))
-        }
-        call.respondText(html, ContentType.Text.Html)
+        call.respondWidget(sources.games()?.let(::renderSteam), "steam-widget", "Recent games are unavailable right now.")
     }
 }
 
@@ -88,16 +80,18 @@ fun Route.steamWidget(client: HttpClient, cache: WidgetCache) {
  * Returns games played in the last two weeks (newest first, top 5). Empty when Steam is
  * unconfigured. Shared by the HTML widget and the /now digest.
  */
-internal suspend fun fetchRecentGames(client: HttpClient): List<SteamGame> {
-    if (steamApiKey == null || steamId == null) return emptyList()
+internal suspend fun fetchRecentGames(client: HttpClient, config: IntegrationConfig): List<SteamGame> {
+    if (!config.steamConfigured) return emptyList()
+    // The key travels in the query string, which is why upstream() never reports a client
+    // exception's own message — Ktor's timeout errors quote the full URL.
     val url = "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/" +
-        "?key=$steamApiKey&steamid=$steamId&include_appinfo=1&include_played_free_games=1&format=json"
-    val body = client.get(url).bodyAsText()
-    val games = mapper.readValue(body, SteamResponse::class.java).response.games
-    return games
-        .filter { (it.playtimeRecent ?: 0) > 0 }
-        .sortedByDescending { it.lastPlayedEpoch ?: 0L }
-        .take(5)
+        "?key=${config.steamApiKey}&steamid=${config.steamId}&include_appinfo=1&include_played_free_games=1&format=json"
+    return upstream("steam", Budgets.STEAM) {
+        mapper.readValue(client.get(url).bodyOrFail("steam"), SteamResponse::class.java).response.games
+            .filter { (it.playtimeRecent ?: 0) > 0 }
+            .sortedByDescending { it.lastPlayedEpoch ?: 0L }
+            .take(5)
+    }
 }
 
 private fun formatPlaytime(minutes: Int): String = when {

@@ -17,6 +17,7 @@ package dev.michaellamb.tutorial.admin
 
 import dev.michaellamb.tutorial.widgets.NowEntry
 import dev.michaellamb.tutorial.widgets.NowStore
+import dev.michaellamb.tutorial.widgets.UpstreamException
 import io.ktor.client.HttpClient
 import io.ktor.http.ContentType
 import io.ktor.server.request.receiveParameters
@@ -27,6 +28,7 @@ import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.html.ButtonType
 import kotlinx.html.FormMethod
@@ -51,11 +53,35 @@ import kotlinx.html.style
 import kotlinx.html.textArea
 import kotlinx.html.title
 import kotlinx.html.unsafe
+import org.slf4j.LoggerFactory
 import java.time.Instant
 
 private val VALID_EXPIRY = setOf("today", "day", "week")
 
-fun Route.adminRoutes(client: HttpClient, paths: AdminPaths = AdminPaths.PORTAL) {
+/** The `?error=` values the notes page understands. A fixed set: the query string is never echoed. */
+private val ERROR_MESSAGES = mapOf(
+    "publish" to "That note was not published — the store did not accept it. Nothing was posted to Discord.",
+    "delete" to "That note was not deleted — the store did not confirm it. It is still live.",
+)
+
+private val log = LoggerFactory.getLogger("dev.michaellamb.tutorial.admin.AdminRoutes")
+
+/** Runs a best-effort push to homelab-bot, logging a failure instead of losing it. */
+private suspend fun bestEffort(what: String, block: suspend () -> Unit) {
+    try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        log.warn("{} failed: {}", what, if (e is UpstreamException) e.message else e::class.simpleName)
+    }
+}
+
+fun Route.adminRoutes(
+    client: HttpClient,
+    paths: AdminPaths = AdminPaths.PORTAL,
+    onEntriesChanged: () -> Unit = {},
+) {
     route(paths.notes) {
         // Route-scoped: these JS-free form POSTs are the CSRF-vulnerable surface, and applying
         // the check application-wide would break the cross-origin POST /notes. See plugins/Csrf.kt.
@@ -64,7 +90,12 @@ fun Route.adminRoutes(client: HttpClient, paths: AdminPaths = AdminPaths.PORTAL)
         get {
             val result = runCatching { NowStore.list(client) }
             call.respondText(
-                renderAdminPage(result.getOrDefault(emptyList()), result.isFailure, paths),
+                renderAdminPage(
+                    result.getOrDefault(emptyList()),
+                    result.isFailure,
+                    paths,
+                    ERROR_MESSAGES[call.request.queryParameters["error"]],
+                ),
                 ContentType.Text.Html,
             )
         }
@@ -74,26 +105,26 @@ fun Route.adminRoutes(client: HttpClient, paths: AdminPaths = AdminPaths.PORTAL)
             val body = params["body"]?.trim().orEmpty()
             val url = params["url"]?.trim()?.takeIf { it.isNotBlank() }
             val expiry = params["expiry"]?.takeIf { it in VALID_EXPIRY } ?: "today"
-            if (body.isNotBlank()) {
-                val entry = runCatching { NowStore.create(client, body, url, expiry) }.getOrNull()
-                // Push the saved note to homelab-bot (#general) without blocking the redirect or
-                // letting a bot-side hiccup fail the publish. Best-effort: no retry.
-                if (entry != null) {
-                    call.application.launch { runCatching { NoteHook.announce(client, entry) } }
-                }
-            }
+            if (body.isBlank()) return@post call.respondRedirect(paths.notes)
+            val entry = runCatching { NowStore.create(client, body, url, expiry) }.getOrNull()
+                ?: return@post call.respondRedirect("${paths.notes}?error=publish")
+            onEntriesChanged()
+            // Push the saved note to homelab-bot (#general) without blocking the redirect or
+            // letting a bot-side hiccup fail the publish. Best-effort: no retry, failure logged.
+            call.application.launch { bestEffort("announce to homelab-bot") { NoteHook.announce(client, entry) } }
             call.respondRedirect(paths.notes)
         }
 
         post("/entries/{id}/delete") {
-            call.parameters["id"]?.takeIf { it.isNotBlank() }?.let { id ->
-                val deleted = runCatching { NowStore.delete(client, id) }.isSuccess
-                // Mirror the create-side push: retract the Discord embed only after a confirmed
-                // delete, without blocking the redirect or failing the delete on a bot-side hiccup.
-                if (deleted) {
-                    call.application.launch { runCatching { NoteHook.retract(client, id) } }
-                }
+            val id = call.parameters["id"]?.takeIf { it.isNotBlank() }
+                ?: return@post call.respondRedirect(paths.notes)
+            // NowStore.delete throws unless the store confirmed the delete (or the entry was
+            // already gone), so the embed is only retracted for a note that is really off the page.
+            if (runCatching { NowStore.delete(client, id) }.isFailure) {
+                return@post call.respondRedirect("${paths.notes}?error=delete")
             }
+            onEntriesChanged()
+            call.application.launch { bestEffort("retract from homelab-bot") { NoteHook.retract(client, id) } }
             call.respondRedirect(paths.notes)
         }
     }
@@ -109,7 +140,7 @@ private fun relativeUntil(epochSeconds: Long): String {
     }
 }
 
-private fun renderAdminPage(entries: List<NowEntry>, loadFailed: Boolean, paths: AdminPaths): String =
+private fun renderAdminPage(entries: List<NowEntry>, loadFailed: Boolean, paths: AdminPaths, error: String? = null): String =
     "<!DOCTYPE html>\n" + createHTML().html {
         attributes["lang"] = "en"
         head {
@@ -126,6 +157,12 @@ private fun renderAdminPage(entries: List<NowEntry>, loadFailed: Boolean, paths:
                 h1 { +"Recently updated — admin" }
                 p("sub") { +"Publish a short blurb to the /now page. Entries expire automatically." }
 
+                if (error != null) {
+                    div("banner") {
+                        attributes["role"] = "alert"
+                        +error
+                    }
+                }
                 if (loadFailed) {
                     div("banner") {
                         +"Couldn't load current entries from the store — check NOW_STORE_URL and the Access service-token credentials."

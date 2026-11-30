@@ -29,6 +29,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -41,8 +42,7 @@ import kotlinx.html.unsafe
 import java.time.Duration
 import java.time.Instant
 
-private const val CACHE_KEY = "recently-updated"
-private val TTL: Duration = Duration.ofSeconds(60)
+internal val UPDATES = CacheKey<List<NowEntry>>("updates")
 
 // Shared Jackson mapper for now-store JSON: `findAndRegisterModules()` pulls in JavaTimeModule, and
 // disabling WRITE_DATES_AS_TIMESTAMPS makes `Instant` fields serialize as ISO-8601 (matching the
@@ -78,9 +78,12 @@ object NowStore {
         }
     }
 
-    suspend fun list(client: HttpClient): List<NowEntry> {
-        val body = client.get("$baseUrl/entries") { accessHeaders() }.bodyAsText()
-        return nowStoreMapper.readValue(body)
+    /**
+     * Every live entry. Throws [UpstreamException] on a non-2xx reply: an Access denial is an HTML
+     * login page with a 302/403, and must not be mistaken for a body to parse.
+     */
+    suspend fun list(client: HttpClient): List<NowEntry> = upstream("now-store", Budgets.NOW_STORE) {
+        nowStoreMapper.readValue(client.get("$baseUrl/entries") { accessHeaders() }.bodyOrFail("now-store"))
     }
 
     /** Creates an entry; returns the persisted entry (from the Worker's 201 body) or null on failure. */
@@ -102,18 +105,25 @@ object NowStore {
         }
     }
 
+    /**
+     * Deletes an entry. Returns normally when the store confirms it (2xx) or says it is already
+     * gone (404 — entries expire on their own, so a click on a stale row is expected). Anything
+     * else throws: this used to ignore the status, so a refused delete looked like a success and
+     * the Discord embed was retracted for a note that was still live.
+     */
     suspend fun delete(client: HttpClient, id: String) {
-        client.delete("$baseUrl/entries/$id") { accessHeaders() }
+        upstream("now-store", Budgets.NOW_STORE) {
+            val status = client.delete("$baseUrl/entries/$id") { accessHeaders() }.status
+            if (!status.isSuccess() && status != HttpStatusCode.NotFound) {
+                throw UpstreamException("now-store", "HTTP ${status.value}")
+            }
+        }
     }
 }
 
-fun Route.recentlyUpdatedWidget(client: HttpClient, cache: WidgetCache) {
+fun Route.recentlyUpdatedWidget(sources: WidgetSources) {
     get("/recently-updated") {
-        val html = cache.getOrCompute(CACHE_KEY, TTL) {
-            runCatching { renderRecentlyUpdated(NowStore.list(client)) }
-                .getOrElse { unavailableFragment() }
-        }
-        call.respondText(html, ContentType.Text.Html)
+        call.respondWidget(sources.updates()?.let(::renderRecentlyUpdated), "recently-updated-widget", "Updates unavailable right now.")
     }
 }
 
@@ -159,12 +169,6 @@ private fun renderRecentlyUpdated(entries: List<NowEntry>): String =
                 }
             }
         }
-    }
-
-private fun unavailableFragment(): String =
-    createHTML().div("widget recently-updated-widget") {
-        style { unsafe { +RECENTLY_UPDATED_CSS } }
-        span("empty") { +"Updates unavailable right now." }
     }
 
 private val RECENTLY_UPDATED_CSS = """

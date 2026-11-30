@@ -11,7 +11,6 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
@@ -30,36 +29,32 @@ import kotlinx.html.th
 import kotlinx.html.thead
 import kotlinx.html.tr
 import kotlinx.html.unsafe
-import java.time.Duration
 
-private val kumaBase: String = System.getenv("UPTIME_KUMA_BASE_URL")?.takeIf { it.isNotBlank() } ?: "https://status.michaellamb.dev"
-private val kumaSlug: String? = System.getenv("UPTIME_KUMA_STATUS_SLUG")?.takeIf { it.isNotBlank() }
-private const val CACHE_KEY = "cluster"
-private val TTL: Duration = Duration.ofSeconds(60)
+internal val CLUSTER = CacheKey<List<ServiceGroup>>("cluster")
 private val mapper = jacksonObjectMapper()
 
 data class ServiceStatus(val name: String, val ok: Boolean, val pingMs: Int?)
 data class ServiceGroup(val name: String, val services: List<ServiceStatus>)
 
-fun Route.clusterWidget(client: HttpClient, cache: WidgetCache) {
+fun Route.clusterWidget(sources: WidgetSources) {
     get("/cluster") {
-        if (kumaSlug == null) {
+        if (sources.config.kumaSlug == null) {
             call.respondText(unconfiguredFragment(), ContentType.Text.Html)
             return@get
         }
-        val html = cache.getOrCompute(CACHE_KEY, TTL) {
-            renderCluster(fetchKumaStatus(client))
-        }
-        call.respondText(html, ContentType.Text.Html)
+        call.respondWidget(sources.cluster()?.let(::renderCluster), "cluster-widget", "Cluster status is unavailable right now.")
     }
 }
 
-private suspend fun fetchKumaStatus(client: HttpClient): List<ServiceGroup> = coroutineScope {
+internal suspend fun fetchKumaStatus(client: HttpClient, config: IntegrationConfig): List<ServiceGroup> =
+    upstream("uptime-kuma", Budgets.KUMA) { fetchKumaPages(client, config.kumaBaseUrl, config.kumaSlug) }
+
+private suspend fun fetchKumaPages(client: HttpClient, kumaBase: String, kumaSlug: String?): List<ServiceGroup> = coroutineScope {
     val pageDeferred = async {
-        mapper.readTree(client.get("$kumaBase/api/status-page/$kumaSlug").bodyAsText())
+        mapper.readTree(client.get("$kumaBase/api/status-page/$kumaSlug").bodyOrFail("uptime-kuma"))
     }
     val heartbeatDeferred = async {
-        mapper.readTree(client.get("$kumaBase/api/status-page/heartbeat/$kumaSlug").bodyAsText())
+        mapper.readTree(client.get("$kumaBase/api/status-page/heartbeat/$kumaSlug").bodyOrFail("uptime-kuma"))
     }
     val page = pageDeferred.await()
     val heartbeats = heartbeatDeferred.await().path("heartbeatList")

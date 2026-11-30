@@ -19,10 +19,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.headers
 import io.ktor.client.request.parameter
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
-import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import kotlinx.html.a
@@ -37,10 +34,7 @@ import kotlinx.html.unsafe
 import java.time.Duration
 import java.time.Instant
 
-private val githubUser: String = System.getenv("GITHUB_USERNAME")?.takeIf { it.isNotBlank() } ?: "michaellambgelo"
-private val githubToken: String? = System.getenv("GITHUB_TOKEN")?.takeIf { it.isNotBlank() }
-private const val CACHE_KEY = "github"
-private val TTL: Duration = Duration.ofSeconds(60)
+internal val REPOS = CacheKey<List<RepoGroup>>("repos")
 private val WINDOW: Duration = Duration.ofHours(24)
 private val mapper = jacksonObjectMapper().findAndRegisterModules()
 
@@ -70,30 +64,28 @@ private data class Repository(
 internal data class RepoGroup(val repo: String, val repoUrl: String, val commits: List<RenderedCommit>, val latest: Instant)
 internal data class RenderedCommit(val shortSha: String, val title: String, val url: String)
 
-fun Route.githubWidget(client: HttpClient, cache: WidgetCache) {
+fun Route.githubWidget(sources: WidgetSources) {
     get("/github") {
-        val html = cache.getOrCompute(CACHE_KEY, TTL) {
-            renderGitHub(fetchRepoGroups(client))
-        }
-        call.respondText(html, ContentType.Text.Html)
+        call.respondWidget(sources.repos()?.let(::renderGitHub), "github-widget", "Recent commits are unavailable right now.")
     }
 }
 
 /** Fetches the last 24h of commits, grouped by repo (newest repo first). Shared by the HTML widget and the /now digest. */
-internal suspend fun fetchRepoGroups(client: HttpClient): List<RepoGroup> = group(fetchCommits(client))
+internal suspend fun fetchRepoGroups(client: HttpClient, config: IntegrationConfig): List<RepoGroup> =
+    upstream("github", Budgets.GITHUB) { group(fetchCommits(client, config)) }
 
-private suspend fun fetchCommits(client: HttpClient): List<CommitItem> {
+private suspend fun fetchCommits(client: HttpClient, config: IntegrationConfig): List<CommitItem> {
     val since = Instant.now().minus(WINDOW)
     val body = client.get("https://api.github.com/search/commits") {
-        parameter("q", "author:$githubUser committer-date:>$since")
+        parameter("q", "author:${config.githubUser} committer-date:>$since")
         parameter("per_page", 100)
         parameter("sort", "committer-date")
         parameter("order", "desc")
         headers {
             append(HttpHeaders.Accept, "application/vnd.github+json")
-            githubToken?.let { append(HttpHeaders.Authorization, "Bearer $it") }
+            config.githubToken?.let { append(HttpHeaders.Authorization, "Bearer $it") }
         }
-    }.bodyAsText()
+    }.bodyOrFail("github") // a 403 rate-limit body is JSON too, and would parse as "no commits"
     return mapper.readValue<SearchResponse>(body).items
 }
 

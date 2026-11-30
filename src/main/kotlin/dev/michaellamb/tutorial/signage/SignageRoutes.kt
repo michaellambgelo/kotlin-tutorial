@@ -5,9 +5,9 @@
  * cast to a TV via homelab-bot's `/signage` Discord command
  * (`/signage url:https://kotlin-tutorial.michaellamb.dev/signage`).
  *
- * Reuses `buildDigest` (NowDigest.kt) directly rather than the /now.json string
- * cache, since it needs the structured NowDigest object (poster/icon URLs etc.),
- * not pre-serialized JSON — WidgetCache only caches strings.
+ * Reuses `buildDigest` (NowDigest.kt) for the structured NowDigest object (poster/icon URLs
+ * etc.). The sections come from the shared WidgetCache, so loading this page costs no upstream
+ * call when a widget or /widgets/now.json fetched the same data within the last minute.
  *
  * A TV can't scroll, so the layout is locked to one viewport (see SIGNAGE_CSS). The three
  * cards are deliberately NOT equal widths — each column is sized to what its content actually
@@ -25,8 +25,8 @@ import dev.michaellamb.tutorial.widgets.DigestGame
 import dev.michaellamb.tutorial.widgets.DigestRepo
 import dev.michaellamb.tutorial.widgets.NowDigest
 import dev.michaellamb.tutorial.widgets.NowEntry
+import dev.michaellamb.tutorial.widgets.WidgetSources
 import dev.michaellamb.tutorial.widgets.buildDigest
-import io.ktor.client.HttpClient
 import io.ktor.http.ContentType
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
@@ -59,9 +59,9 @@ private const val REFRESH_SECONDS = 300
 /** Rendered width of a note's QR code, in the page's pre-scale CSS pixels. */
 private const val QR_PIXELS = 132
 
-fun Route.signageRoutes(client: HttpClient) {
+fun Route.signageRoutes(sources: WidgetSources) {
     get("/signage") {
-        val digest = buildDigest(client)
+        val digest = buildDigest(sources)
         call.respondText(renderSignage(digest), ContentType.Text.Html)
     }
 }
