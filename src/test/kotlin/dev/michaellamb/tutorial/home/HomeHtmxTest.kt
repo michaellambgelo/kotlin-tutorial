@@ -1,5 +1,6 @@
 package dev.michaellamb.tutorial.home
 
+import dev.michaellamb.tutorial.htmx.TOUR_RUN_SCRIPT
 import dev.michaellamb.tutorial.module
 import io.ktor.client.HttpClient
 import io.ktor.client.request.forms.submitForm
@@ -76,7 +77,7 @@ class HomeHtmxTest {
         assertFalse("max-age" in missing.headers[HttpHeaders.CacheControl].orEmpty())
         for (path in listOf("/", "/htmx")) {
             val doc = client.page(path)
-            assertEquals(listOf("/assets/js/htmx-2.0.11.min.js", "/assets/js/tour-run.js"), doc.select("script[src]").eachAttr("src"), path)
+            assertEquals(listOf("/assets/js/htmx-2.0.11.min.js", TOUR_RUN_SCRIPT), doc.select("script[src]").eachAttr("src"), path)
             assertTrue(doc.select("script:not([src])").isEmpty(), "$path carries an inline script")
             assertTrue(doc.select("link[href^=http], script[src^=http], img[src^=http]").isEmpty(), "$path loads something from another origin")
             assertContains(doc.selectFirst("meta[name=htmx-config]")!!.attr("content"), "\"422\"")
