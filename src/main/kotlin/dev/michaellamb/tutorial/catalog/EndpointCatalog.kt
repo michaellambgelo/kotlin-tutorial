@@ -516,6 +516,7 @@ internal val widgetCards: List<WidgetCard> = listOf(
     WidgetCard("/widgets/steam", "Steam", "Recently played games via Steam Web API — graceful fallback if STEAM_API_KEY unset."),
     WidgetCard("/widgets/cluster", "Cluster", "Homelab status via Uptime Kuma — parallel async fetches with structured concurrency."),
     WidgetCard("/widgets/github", "GitHub", "Recent commits (last 24h) via the GitHub search API — java.time rolling window + groupBy repo."),
+    WidgetCard("/widgets/projects", "Projects", "The curated Projects list for the blog's /about page, read from the local SQLite store."),
     WidgetCard("/widgets/recently-updated", "Recently updated", "Hand-curated blurbs from a KV-backed Cloudflare Worker behind Cloudflare Access — an `object` client issuing authenticated GET/POST/DELETE."),
 )
 
@@ -523,7 +524,7 @@ internal val widgetCards: List<WidgetCard> = listOf(
 internal val healthCard = EndpointCard(
     method = "GET",
     path = "/health",
-    summary = "Liveness check used by the Docker HEALTHCHECK and the badge above.",
+    summary = "Liveness check used by the Docker HEALTHCHECK. (The badge above polls /ui/health, the same data as an HTML fragment.)",
     snippet = """
         get("/health") {
           val uptime = (System.currentTimeMillis() - startTimeMillis) / 1000
@@ -541,7 +542,7 @@ private val uncardedSummaries: Map<Pair<String, String>, String> = mapOf(
     ("POST" to "/demo-auth/token") to "Mint a demo JWT. Guards nothing — the real admin is admin.michaellamb.dev, behind Cloudflare Access.",
     ("GET" to "/demo-auth/decode") to "Read a JWT's claims WITHOUT the secret — signing is integrity, not confidentiality.",
     ("GET" to "/demo-auth/whoami") to "Requires a Bearer token; shows the validated principal.",
-    ("GET" to "/htmx") to "htmx demo — the home page's Run buttons, with the JavaScript deleted.",
+    ("GET" to "/htmx") to "The smallest htmx page — click a control, swap in a fragment, no hand-written JavaScript.",
     ("GET" to "/htmx/chapter/{name}") to "An HTML fragment for htmx to splice in — not a full document.",
     ("GET" to "/metrics") to "Prometheus scrape target — request timings recorded by the Micrometer plugin.",
     ("GET" to "/archive") to "Type-safe routing: the tour index, filtered from an @Resource class rather than call.parameters.",
@@ -549,7 +550,6 @@ private val uncardedSummaries: Map<Pair<String, String>, String> = mapOf(
     ("GET" to "/stream/now") to "Server-Sent Events: the /now digest as a cold Flow, deduplicated and pushed on change.",
     ("GET" to "/ws/now") to "WebSocket sibling of /stream/now — same Flow, duplex transport.",
     ("GET" to "/widgets/now.json") to "Every /now section as one JSON document, fetched concurrently and degraded per-section.",
-    ("GET" to "/widgets/projects") to "The curated Projects list for the blog's /about page, read from the local SQLite store.",
     ("GET" to "/notes") to "List every persisted note, newest first.",
     ("POST" to "/notes") to "Create a note. Persisted to SQLite via Exposed — it survives restarts.",
     ("GET" to "/notes/{id}") to "Fetch one note by id.",
