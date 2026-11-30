@@ -1,7 +1,7 @@
 /*
  * The endpoint catalog — one description of this service's routes, consumed by two surfaces.
  *
- * Pedagogical focus: a single source of truth rendered two ways. The home page (home/HomeRoutes.kt)
+ * Pedagogical focus: a single source of truth rendered two ways. The home page (home/TourCards.kt)
  * turns these into interactive cards; the OpenAPI post-processor (plugins/OpenApi.kt) folds the same
  * summaries into the generated spec. Keeping them in one place is what lets a card link straight at
  * its own Swagger operation — [swaggerHref] and the spec's operationId are both minted from
@@ -573,6 +573,19 @@ internal val endpointSummaries: Map<Pair<String, String>, String> =
  * `EndpointCatalogTest` asserts this covers exactly the tour cards — nothing missing, nothing stale
  * — so adding a route without listing it here is a test failure rather than a silent gap.
  */
+/** The cards of one chapter, in tour order. Empty for a chapter that does not exist. */
+internal fun chapterCards(chapter: String): List<EndpointCard> {
+    val paths = tourChapters[chapter].orEmpty().toSet()
+    return tourEndpoints.filter { it.specPath in paths }
+}
+
+/** Chapter key -> the heading it is shown under. */
+internal val chapterTitles: Map<String, String> = mapOf(
+    "beginner" to "Beginner tour",
+    "intermediate" to "Intermediate tour",
+    "beyond" to "Beyond the tour",
+)
+
 internal val tourChapters: Map<String, List<String>> = mapOf(
     "beginner" to listOf(
         "/tour/variables", "/tour/basic-types", "/tour/collection-types", "/tour/control-flow",

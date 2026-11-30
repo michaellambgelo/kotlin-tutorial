@@ -8,8 +8,10 @@
  * are in the HTML, the forms are real forms); htmx upgrades the same links and forms to swap a
  * fragment instead of loading a page. See htmx/Fragments.kt.
  *
- * The tour cards' "Run" button still calls the live API via fetch(). The IDE/Darcula palette nods
- * at the fact that this is a Kotlin teaching service.
+ * The tour cards live in home/TourCards.kt (shared with the /htmx page). The page carries no
+ * inline script; the one hand-written script the service serves is the tour cards' htmx extension
+ * (static/js/tour-run.js). The IDE/Darcula palette nods at the fact that this is a Kotlin
+ * teaching service.
  *
  * The card data itself lives in catalog/EndpointCatalog.kt, shared with the OpenAPI
  * post-processor so a card's "Docs" link and the spec's operationId are minted together.
@@ -22,7 +24,7 @@ import dev.michaellamb.tutorial.catalog.WidgetCard
 import dev.michaellamb.tutorial.catalog.healthCard
 import dev.michaellamb.tutorial.catalog.swaggerHref
 import dev.michaellamb.tutorial.catalog.swaggerTagHref
-import dev.michaellamb.tutorial.catalog.tourEndpoints
+import dev.michaellamb.tutorial.catalog.tourChapters
 import dev.michaellamb.tutorial.catalog.widgetCards
 import dev.michaellamb.tutorial.health.uptimeSeconds
 import dev.michaellamb.tutorial.htmx.htmxScripts
@@ -188,8 +190,8 @@ private fun renderHome(notes: List<Note>, view: NotesView): String {
             title("kotlin-tutorial — explore the API")
             meta(name = "description", content = "A pedagogical Ktor service. Each route teaches one Kotlin language feature.")
             link(rel = "icon", href = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>K</text></svg>")
-            htmxScripts()
-            style { unsafe { +PAGE_CSS } }
+            htmxScripts(tourCards = true)
+            style { unsafe { +TOUR_CARD_CSS; +PAGE_CSS } }
         }
         body {
             header("page-header") {
@@ -201,7 +203,7 @@ private fun renderHome(notes: List<Note>, view: NotesView): String {
                     +"A pedagogical Ktor service. Each route teaches one Kotlin language feature. "
                     +"Click "
                     code { +"Run ▶" }
-                    +" on any card to call the live endpoint. "
+                    +" on any card to call the live endpoint and see its response in place. "
                     a(href = "https://github.com/michaellambgelo/kotlin-tutorial", target = "_blank") {
                         attributes["rel"] = "noopener"
                         +"Source on GitHub →"
@@ -247,16 +249,17 @@ private fun renderHome(notes: List<Note>, view: NotesView): String {
                 section("group") {
                     id = "tour"
                     h2 { +"Tour" }
-                    p("group-blurb") { +"One file per language feature in src/main/kotlin/.../tour/." }
-                    div("cards") {
-                        tourEndpoints.forEach { renderEndpointCard(it) }
+                    p("group-blurb") {
+                        +"One file per language feature in src/main/kotlin/.../tour/. Each chapter's cards load "
+                        +"when you scroll to it; until then (and without JavaScript) it is a list of links."
                     }
+                    tourChapters.keys.forEach { chapterPlaceholder(it) }
                 }
                 section("group") {
                     id = "health"
                     h2 { +"Health" }
                     div("cards") {
-                        renderEndpointCard(healthCard)
+                        endpointCard(healthCard)
                     }
                 }
             }
@@ -269,43 +272,9 @@ private fun renderHome(notes: List<Note>, view: NotesView): String {
                     }
                 }
             }
-            script { unsafe { +PAGE_JS } }
         }
     }
     return "<!DOCTYPE html>\n$body"
-}
-
-private fun kotlinx.html.FlowContent.renderEndpointCard(card: EndpointCard) {
-    div("card") {
-        attributes["data-method"] = card.method
-        attributes["data-path"] = card.path
-        div("card-head") {
-            span("method ${card.method.lowercase()}") { +card.method }
-            span("path") { +card.path }
-        }
-        p("summary") { +card.summary }
-        details {
-            summary { +"source" }
-            pre("kotlin") { code { +card.snippet } }
-        }
-        if (card.requestBody != null) {
-            div("field") {
-                label { +"request body" }
-                textArea(classes = "request-body") {
-                    rows = "3"
-                    +card.requestBody
-                }
-            }
-        }
-        div("button-row") {
-            button(type = ButtonType.button, classes = "primary run") {
-                attributes["onclick"] = "runEndpoint(this)"
-                +"Run ▶"
-            }
-            a(href = swaggerHref(card.method, card.path), classes = "docs-link") { +"Docs ↗" }
-        }
-        pre("result") { +"" }
-    }
 }
 
 // Widget cards mirror the endpoint card's head, but mount a live HTML fragment instead of a Run
@@ -443,23 +412,6 @@ private fun kotlinx.html.FlowContent.notesPanel(notes: List<Note>, view: NotesVi
 private const val NOTES_SHOWN = 50
 
 private val PAGE_CSS = """
-:root {
-  --bg: #1e1f22;
-  --bg-elev: #2b2d30;
-  --bg-elev-2: #313438;
-  --border: #3a3d41;
-  --text: #bcbec4;
-  --text-dim: #868a91;
-  --kw: #cf8e6d;
-  --str: #6aab73;
-  --num: #2aacb8;
-  --com: #7a7e85;
-  --get: #6aab73;
-  --post: #cf8e6d;
-  --put: #6897bb;
-  --delete: #c75450;
-  --accent: #5394ec;
-}
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body {
@@ -504,108 +456,6 @@ main { padding: 24px 32px 64px; max-width: 1200px; margin: 0 auto; }
 .group-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 4px; }
 .group-head h2 { margin: 0; }
 .group-blurb { color: var(--text-dim); margin: 0 0 16px; }
-
-.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; }
-.card {
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.card-head { display: flex; align-items: center; gap: 10px; }
-.method {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 8px;
-  border-radius: 3px;
-  letter-spacing: 0.5px;
-}
-.method.get { background: rgba(106,171,115,0.15); color: var(--get); }
-.method.post { background: rgba(207,142,109,0.15); color: var(--post); }
-.method.put { background: rgba(104,151,187,0.15); color: var(--put); }
-.method.delete { background: rgba(199,84,80,0.15); color: var(--delete); }
-.path { color: #e6e6e6; word-break: break-all; }
-.summary { color: var(--text-dim); margin: 0; font-size: 13px; }
-
-details { background: var(--bg-elev-2); border-radius: 4px; padding: 6px 10px; }
-details summary { cursor: pointer; color: var(--text-dim); font-size: 12px; user-select: none; }
-details[open] summary { margin-bottom: 6px; }
-pre.kotlin {
-  margin: 0;
-  padding: 10px;
-  background: #181a1d;
-  border-radius: 4px;
-  overflow-x: auto;
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-pre.kotlin .kw { color: var(--kw); }
-pre.kotlin .str { color: var(--str); }
-pre.kotlin .num { color: var(--num); }
-pre.kotlin .com { color: var(--com); font-style: italic; }
-
-.field { display: flex; flex-direction: column; gap: 4px; }
-.field label { font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.5px; }
-textarea, input[type=text] {
-  font-family: inherit;
-  font-size: 13px;
-  background: #181a1d;
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 8px 10px;
-  resize: vertical;
-}
-textarea:focus, input[type=text]:focus { outline: none; border-color: var(--accent); }
-
-.button-row { display: flex; gap: 8px; flex-wrap: wrap; }
-button {
-  font-family: inherit;
-  font-size: 13px;
-  padding: 6px 14px;
-  border-radius: 4px;
-  cursor: pointer;
-  border: 1px solid var(--border);
-  background: var(--bg-elev-2);
-  color: var(--text);
-}
-button:hover { border-color: var(--accent); color: #fff; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-button.primary:hover { background: #6aa3f0; }
-button.ghost { background: transparent; }
-.docs-link {
-  font-size: 12px;
-  align-self: center;
-  color: var(--text-dim);
-  text-decoration: none;
-  border-bottom: 1px dotted var(--border);
-}
-.docs-link:hover { color: var(--accent); border-bottom-color: var(--accent); }
-button.danger { color: var(--delete); border-color: var(--delete); }
-/* A link that sits in a button row: same box as a button, still a link without JavaScript. */
-a.button { font-size: 13px; padding: 6px 14px; border-radius: 4px; border: 1px solid var(--border); color: var(--text); }
-a.button:hover { border-color: var(--accent); color: #fff; text-decoration: none; }
-.notes-list form { margin: 0; }
-.form-error { margin: 0; color: var(--delete); font-size: 13px; }
-.notes-notice { align-self: center; color: var(--get); font-size: 12px; }
-
-pre.result {
-  margin: 0;
-  padding: 10px;
-  background: #181a1d;
-  border-radius: 4px;
-  overflow-x: auto;
-  font-size: 12.5px;
-  min-height: 0;
-  color: var(--text);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-pre.result:empty { display: none; }
-pre.result.err { color: var(--delete); }
 
 .widget-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
 .widget-card {
@@ -654,75 +504,4 @@ pre.result.err { color: var(--delete); }
   font-size: 12px;
   text-align: center;
 }
-""".trimIndent()
-
-private val PAGE_JS = """
-const KW = /\b(fun|val|var|if|else|when|is|return|sealed|data|class|object|interface|suspend|coroutineScope|async|await|listOf|mapOf|with|let|run|apply|also|true|false|null|in|for|while|inline|reified|out|override|infix|by|runCatching|generateSequence)\b/g;
-const STR = /"(?:[^"\\]|\\.)*"/g;
-const NUM = /\b\d+(?:\.\d+)?\b/g;
-const COM = /\/\/[^\n]*/g;
-
-function escapeHtml(s) {
-  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-}
-
-function highlight(code) {
-  // Tokenise once into a flat list to avoid double-substitution.
-  const tokens = [];
-  const pattern = /(\/\/[^\n]*)|("(?:[^"\\]|\\.)*")|(\b\d+(?:\.\d+)?\b)|(\b(?:fun|val|var|if|else|when|is|return|sealed|data|class|object|interface|suspend|coroutineScope|async|await|listOf|mapOf|with|let|run|apply|also|true|false|null|in|for|while|inline|reified|out|override|infix|by|runCatching|generateSequence)\b)/g;
-  let last = 0, m;
-  let out = '';
-  while ((m = pattern.exec(code)) !== null) {
-    out += escapeHtml(code.slice(last, m.index));
-    if (m[1]) out += '<span class="com">' + escapeHtml(m[1]) + '</span>';
-    else if (m[2]) out += '<span class="str">' + escapeHtml(m[2]) + '</span>';
-    else if (m[3]) out += '<span class="num">' + escapeHtml(m[3]) + '</span>';
-    else if (m[4]) out += '<span class="kw">' + escapeHtml(m[4]) + '</span>';
-    last = m.index + m[0].length;
-  }
-  out += escapeHtml(code.slice(last));
-  return out;
-}
-
-function highlightAll() {
-  document.querySelectorAll('pre.kotlin code').forEach(el => {
-    el.innerHTML = highlight(el.textContent);
-  });
-}
-
-async function runEndpoint(btn) {
-  const card = btn.closest('.card');
-  const method = card.dataset.method;
-  const path = card.dataset.path;
-  const result = card.querySelector('pre.result');
-  const bodyEl = card.querySelector('textarea.request-body');
-  result.classList.remove('err');
-  result.textContent = 'loading…';
-  try {
-    const init = { method, headers: {} };
-    if (bodyEl) {
-      init.headers['Content-Type'] = 'application/json';
-      init.body = bodyEl.value;
-    }
-    const t0 = performance.now();
-    const res = await fetch(path, init);
-    const ms = Math.round(performance.now() - t0);
-    const ct = res.headers.get('content-type') || '';
-    let bodyText;
-    if (ct.includes('application/json')) {
-      bodyText = JSON.stringify(await res.json(), null, 2);
-    } else {
-      bodyText = await res.text();
-    }
-    result.textContent = '// ' + res.status + ' ' + res.statusText + ' · ' + ms + 'ms\n' + bodyText;
-    if (!res.ok) result.classList.add('err');
-  } catch (err) {
-    result.classList.add('err');
-    result.textContent = 'fetch failed: ' + err.message;
-  }
-}
-
-document.addEventListener('DOMContentLoaded', () => {
-  highlightAll();
-});
 """.trimIndent()

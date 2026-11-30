@@ -76,7 +76,8 @@ class HomeHtmxTest {
         assertFalse("max-age" in missing.headers[HttpHeaders.CacheControl].orEmpty())
         for (path in listOf("/", "/htmx")) {
             val doc = client.page(path)
-            assertEquals(listOf("/assets/js/htmx-2.0.11.min.js"), doc.select("script[src]").eachAttr("src"), path)
+            assertEquals(listOf("/assets/js/htmx-2.0.11.min.js", "/assets/js/tour-run.js"), doc.select("script[src]").eachAttr("src"), path)
+            assertTrue(doc.select("script:not([src])").isEmpty(), "$path carries an inline script")
             assertTrue(doc.select("link[href^=http], script[src^=http], img[src^=http]").isEmpty(), "$path loads something from another origin")
             assertContains(doc.selectFirst("meta[name=htmx-config]")!!.attr("content"), "\"422\"")
         }
@@ -110,13 +111,9 @@ class HomeHtmxTest {
         }
         assertTrue(mounts.any { it.attr("hx-get") == "/widgets/projects" })
 
-        // The hand-written loaders are gone; the two that remain belong to the tour cards (T3).
-        val js = doc.select("script:not([src])").html()
-        for (gone in listOf("loadHealth", "loadWidgets", "notesRefresh", "notesSubmit", "notesDelete", "confirm(")) {
-            assertFalse(gone in js, "$gone should be deleted")
-        }
-        assertTrue(doc.select("[onclick*=notes], [oninput]").isEmpty())
-        assertContains(js, "runEndpoint")
+        // No inline script and no inline handlers: everything is attributes on real links and forms.
+        assertTrue(doc.select("script:not([src])").isEmpty())
+        assertTrue(doc.select("[onclick], [oninput]").isEmpty())
     }
 
     @Test
