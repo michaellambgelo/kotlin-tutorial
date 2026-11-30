@@ -332,7 +332,7 @@ class WidgetRoutesTest {
 
     private companion object {
         const val ADMIN = "admin.test"
-        val NOW_STORE_HOST: String = io.ktor.http.Url(NowStore.baseUrl).host
+        val NOW_STORE_HOST: String = io.ktor.http.Url(IntegrationConfig().nowStoreUrl).host
 
         fun MockRequestHandleScope.json(body: String, status: HttpStatusCode = HttpStatusCode.OK) =
             respond(body, status, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))

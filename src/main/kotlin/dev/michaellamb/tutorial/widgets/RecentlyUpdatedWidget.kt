@@ -61,15 +61,17 @@ data class NowEntry(
 )
 
 /**
- * Stateless client for the now-store Worker. Stays a no-op-safe object: when the
- * Access credentials are unset (local dev against `wrangler dev`, which has no
- * Access in front of it) the headers are simply omitted.
+ * Client for the now-store Worker. Its address and credentials come from [IntegrationConfig], so a
+ * test (or a local run) decides where it points; it used to be an `object` that read the
+ * environment itself, which meant every test talked to whatever the machine's env named.
+ *
+ * When the Access credentials are unset (local dev against `wrangler dev`, which has no Access in
+ * front of it) the headers are simply omitted.
  */
-object NowStore {
-    val baseUrl: String =
-        System.getenv("NOW_STORE_URL")?.takeIf { it.isNotBlank() } ?: "https://now-store.michaellamb.dev"
-    private val clientId: String? = System.getenv("CF_ACCESS_CLIENT_ID")?.takeIf { it.isNotBlank() }
-    private val clientSecret: String? = System.getenv("CF_ACCESS_CLIENT_SECRET")?.takeIf { it.isNotBlank() }
+class NowStore(private val client: HttpClient, config: IntegrationConfig) {
+    private val baseUrl: String = config.nowStoreUrl.trimEnd('/')
+    private val clientId: String? = config.accessClientId
+    private val clientSecret: String? = config.accessClientSecret
 
     private fun HttpRequestBuilder.accessHeaders() {
         if (clientId != null && clientSecret != null) {
@@ -82,12 +84,12 @@ object NowStore {
      * Every live entry. Throws [UpstreamException] on a non-2xx reply: an Access denial is an HTML
      * login page with a 302/403, and must not be mistaken for a body to parse.
      */
-    suspend fun list(client: HttpClient): List<NowEntry> = upstream("now-store", Budgets.NOW_STORE) {
+    suspend fun list(): List<NowEntry> = upstream("now-store", Budgets.NOW_STORE) {
         nowStoreMapper.readValue(client.get("$baseUrl/entries") { accessHeaders() }.bodyOrFail("now-store"))
     }
 
     /** Creates an entry; returns the persisted entry (from the Worker's 201 body) or null on failure. */
-    suspend fun create(client: HttpClient, body: String, url: String?, expiry: String): NowEntry? {
+    suspend fun create(body: String, url: String?, expiry: String): NowEntry? {
         val payload = buildMap {
             put("body", body)
             put("expiry", expiry)
@@ -112,7 +114,7 @@ object NowStore {
      * else throws: this used to ignore the status, so a refused delete looked like a success and
      * the Discord embed was retracted for a note that was still live.
      */
-    suspend fun delete(client: HttpClient, id: String) {
+    suspend fun delete(id: String) {
         upstream("now-store", Budgets.NOW_STORE) {
             val status = client.delete("$baseUrl/entries/$id") { accessHeaders() }.status
             if (!status.isSuccess() && status != HttpStatusCode.NotFound) {

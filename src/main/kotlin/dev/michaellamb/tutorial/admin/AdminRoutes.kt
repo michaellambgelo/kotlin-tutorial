@@ -80,6 +80,7 @@ private suspend fun bestEffort(what: String, block: suspend () -> Unit) {
 
 fun Route.adminRoutes(
     client: HttpClient,
+    nowStore: NowStore,
     paths: AdminPaths = AdminPaths.PORTAL,
     onEntriesChanged: () -> Unit = {},
     integrations: IntegrationConfig = IntegrationConfig.fromEnv(),
@@ -90,7 +91,7 @@ fun Route.adminRoutes(
         installAdminCsrf()
 
         get {
-            val result = runCatching { NowStore.list(client) }
+            val result = runCatching { nowStore.list() }
             call.respondText(
                 renderAdminPage(
                     result.getOrDefault(emptyList()),
@@ -108,7 +109,7 @@ fun Route.adminRoutes(
             val url = params["url"]?.trim()?.takeIf { it.isNotBlank() }
             val expiry = params["expiry"]?.takeIf { it in VALID_EXPIRY } ?: "today"
             if (body.isBlank()) return@post call.respondRedirect(paths.notes)
-            val entry = runCatching { NowStore.create(client, body, url, expiry) }.getOrNull()
+            val entry = runCatching { nowStore.create(body, url, expiry) }.getOrNull()
                 ?: return@post call.respondRedirect("${paths.notes}?error=publish")
             onEntriesChanged()
             // Push the saved note to homelab-bot (#general) without blocking the redirect or
@@ -122,7 +123,7 @@ fun Route.adminRoutes(
                 ?: return@post call.respondRedirect(paths.notes)
             // NowStore.delete throws unless the store confirmed the delete (or the entry was
             // already gone), so the embed is only retracted for a note that is really off the page.
-            if (runCatching { NowStore.delete(client, id) }.isFailure) {
+            if (runCatching { nowStore.delete(id) }.isFailure) {
                 return@post call.respondRedirect("${paths.notes}?error=delete")
             }
             onEntriesChanged()
