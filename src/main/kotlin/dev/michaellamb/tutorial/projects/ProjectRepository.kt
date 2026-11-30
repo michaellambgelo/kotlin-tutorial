@@ -42,6 +42,11 @@ class ProjectRepository(private val db: Database) {
         joinToString(techSeparator) { it.trim() } // splitTech() trims again on read, so this is safe
 
     // All projects, position ascending (createdAt as a stable tiebreak). Used by admin.
+    /** True when the database answers a query. For `/ready` (health/HealthRoutes.kt). */
+    suspend fun ping(): Boolean = newSuspendedTransaction(Dispatchers.IO, db) {
+        exec("SELECT 1") { it.next() } == true
+    }
+
     suspend fun list(): List<Project> = newSuspendedTransaction(Dispatchers.IO, db) {
         ProjectsTable.selectAll()
             .orderBy(ProjectsTable.position to SortOrder.ASC, ProjectsTable.createdAt to SortOrder.ASC)

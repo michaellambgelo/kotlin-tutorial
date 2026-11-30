@@ -27,6 +27,11 @@ class NoteRepository(private val db: Database) {
         createdAt = Instant.ofEpochMilli(this[NotesTable.createdAt]),
     )
 
+    /** True when the database answers a query. For `/ready` (health/HealthRoutes.kt). */
+    suspend fun ping(): Boolean = newSuspendedTransaction(Dispatchers.IO, db) {
+        exec("SELECT 1") { it.next() } == true
+    }
+
     suspend fun list(): List<Note> = newSuspendedTransaction(Dispatchers.IO, db) {
         NotesTable.selectAll()
             .orderBy(NotesTable.createdAt to SortOrder.DESC)

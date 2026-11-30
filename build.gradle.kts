@@ -60,6 +60,14 @@ dependencies {
     // Micrometer's Prometheus registry is NOT in Ktor's BOM (the BOM carries micrometer-core only),
     // so this one needs an explicit version. Aligned with the micrometer 1.17.x line Ktor targets.
     implementation("io.micrometer:micrometer-registry-prometheus:1.17.1")
+    // Tracing. Ktor ships no OpenTelemetry module; this is the OpenTelemetry project's own Ktor 3
+    // library. The alpha BOM pins the instrumentation artifacts and brings the matching SDK BOM.
+    implementation(platform("io.opentelemetry.instrumentation:opentelemetry-instrumentation-bom-alpha:2.34.0-alpha"))
+    implementation("io.opentelemetry.instrumentation:opentelemetry-ktor-3.0") // server + client spans
+    implementation("io.opentelemetry.instrumentation:opentelemetry-logback-mdc-1.0") // trace_id on log lines
+    implementation("io.opentelemetry:opentelemetry-sdk")
+    implementation("io.opentelemetry:opentelemetry-exporter-otlp") // OTLP/HTTP to the node's Alloy
+    implementation("io.opentelemetry:opentelemetry-extension-kotlin") // span context as a CoroutineContext element
     implementation("io.ktor:ktor-server-routing-openapi") // OpenApiDoc + routing-tree spec source
     // @Serializable annotations are read ONLY by the OpenAPI schema generator (kotlinx-based), and
     // plugins/OpenApi.kt uses the kotlinx JSON tree to post-process the generated spec. Runtime JSON
@@ -99,6 +107,7 @@ dependencies {
     testImplementation("io.ktor:ktor-server-test-host")
     testImplementation("io.ktor:ktor-client-content-negotiation")
     testImplementation("io.ktor:ktor-client-mock")
+    testImplementation("io.opentelemetry:opentelemetry-sdk-testing") // in-memory span exporter
     testImplementation(kotlin("test"))
 }
 

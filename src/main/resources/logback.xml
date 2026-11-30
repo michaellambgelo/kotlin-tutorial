@@ -1,13 +1,18 @@
 <configuration>
     <appender name="STDOUT" class="ch.qos.logback.core.ConsoleAppender">
         <encoder>
-            <!-- %X{callId} is the MDC key CallId/CallLogging populate (see plugins/Monitoring.kt).
-                 It renders empty for log lines outside a request. -->
-            <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] %X{callId} %logger{36} - %msg%n</pattern>
+            <!-- callId: one request to this service (CallId/CallLogging, plugins/Monitoring.kt).
+                 trace_id: the whole piece of work across services; empty unless tracing is on
+                 (telemetry/Tracing.kt). Both render empty for log lines outside a request. -->
+            <pattern>%d{HH:mm:ss.SSS} %-5level [%thread] %X{callId} trace=%X{trace_id:-} %logger{36} - %msg%n</pattern>
         </encoder>
     </appender>
-    <root level="INFO">
+    <!-- Copies the current span's ids into the MDC (trace_id, span_id) before the line is written. -->
+    <appender name="OTEL" class="io.opentelemetry.instrumentation.logback.mdc.v1_0.OpenTelemetryAppender">
         <appender-ref ref="STDOUT"/>
+    </appender>
+    <root level="INFO">
+        <appender-ref ref="OTEL"/>
     </root>
     <logger name="org.eclipse.jetty" level="WARN"/>
     <logger name="io.netty" level="WARN"/>
