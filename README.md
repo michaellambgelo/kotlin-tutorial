@@ -22,9 +22,9 @@ Deployed to `node5` of the homelab Pi cluster, reachable at `https://kotlin-tuto
 | `GET /archive`, `GET /archive/{name}` | Type-safe routing from `@Resource` classes — filters decoded into a constructor, not read from `call.parameters` |
 | `GET /htmx` | The smallest htmx page: click a control, swap in a fragment, no hand-written JavaScript |
 | `GET /htmx/chapter/{name}` | One tour chapter as an HTML fragment of runnable cards — swapped in by `/htmx`, and by the home page as each chapter scrolls into view |
-| `GET /stream/now` | The /now digest over Server-Sent Events, fed by a cold `Flow` |
+| `GET /stream/now` | The /now digest over Server-Sent Events, fed by a cold `Flow`. Events: `version`, `digest` (JSON), and `updates` / `films` / `games` / `commits` (HTML sections for `/signage`); all of them on connect, then only what changed. A comment line every 15 s keeps proxies from closing a quiet stream |
 | `GET /ws/now` | The WebSocket sibling of `/stream/now` |
-| `GET /signage` | Full-page, TV-sized view of the `/widgets/now.json` digest (poster/box art, QR codes for note links, commit marquee); auto-refreshes every 5 min. Cast via homelab-bot's `/signage` command |
+| `GET /signage` | Full-page, TV-sized view of the `/widgets/now.json` digest (poster/box art, QR codes for note links, commit marquee). Stays current over `/stream/now` (htmx sse extension): a published note appears at once, and the page reloads itself once after a deploy. Without JavaScript it reloads every 5 min; an hourly reload is the backstop. Cast via homelab-bot's `/signage` command |
 | `POST /demo-auth/token`, `GET /demo-auth/decode`, `GET /demo-auth/whoami` | Mint, decode and present a demo JWT. These routes protect nothing — the real admin, on admin.michaellamb.dev, is gated by Cloudflare Access |
 
 ### Language tour (`/tour/*`)

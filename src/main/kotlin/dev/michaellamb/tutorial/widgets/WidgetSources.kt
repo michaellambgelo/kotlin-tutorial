@@ -12,6 +12,10 @@
  */
 package dev.michaellamb.tutorial.widgets
 
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import io.ktor.client.HttpClient
 import io.ktor.http.ContentType
 import io.ktor.server.application.ApplicationCall
@@ -41,8 +45,19 @@ class WidgetSources(val client: HttpClient, val cache: WidgetCache, val config: 
 
     suspend fun updates(): List<NowEntry>? = cache.getOrNull(UPDATES, WIDGET_TTL) { nowStore.list() }
 
-    /** The admin form published or deleted a note: drop the cached list so readers see it at once. */
-    fun updatesChanged() = cache.invalidate(UPDATES)
+    /**
+     * Emits when something is known to have changed before the cache would notice. No replay and a
+     * one-slot buffer: a nudge only means "look again", so a missed or merged one costs nothing —
+     * the next timed poll catches up.
+     */
+    private val nudges = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val changes: SharedFlow<Unit> = nudges.asSharedFlow()
+
+    /** The admin form published or deleted a note: drop the cached list and wake the live streams. */
+    fun updatesChanged() {
+        cache.invalidate(UPDATES)
+        nudges.tryEmit(Unit)
+    }
 }
 
 /**
