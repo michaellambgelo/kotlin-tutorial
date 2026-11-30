@@ -14,6 +14,11 @@
  */
 package dev.michaellamb.tutorial.widgets
 
+import dev.michaellamb.tutorial.plugins.meterRegistry
+import dev.michaellamb.tutorial.telemetry.Tracing
+import io.micrometer.core.instrument.Timer
+import io.opentelemetry.api.OpenTelemetry
+import io.opentelemetry.instrumentation.ktor.v3_0.KtorClientTelemetry
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.HttpRequestRetry
 import io.ktor.client.plugins.HttpRequestTimeoutException
@@ -58,17 +63,34 @@ private class Done<T>(val value: T)
  * other outcome (deadline passed, I/O error, bad status, unparseable body) into [UpstreamException].
  */
 internal suspend fun <T> upstream(name: String, budget: Duration, block: suspend () -> T): T {
+    val sample = Timer.start(meterRegistry)
     val done = try {
         withTimeoutOrNull(budget.toMillis()) { Done(block()) }
     } catch (e: CancellationException) {
-        throw e
+        throw e // not timed: the caller left, which says nothing about the upstream
     } catch (e: UpstreamException) {
+        sample.stop(upstreamTimer(name, "failed"))
         throw e
     } catch (e: Exception) {
+        sample.stop(upstreamTimer(name, "failed"))
         throw UpstreamException(name, e::class.simpleName ?: "error")
     }
-    return (done ?: throw UpstreamException(name, "no answer within ${budget.toMillis()} ms")).value
+    if (done == null) {
+        sample.stop(upstreamTimer(name, "timeout"))
+        throw UpstreamException(name, "no answer within ${budget.toMillis()} ms")
+    }
+    sample.stop(upstreamTimer(name, "ok"))
+    return done.value
 }
+
+/**
+ * `tutorial_upstream_requests_seconds{upstream, outcome}`: how long a whole call took, retry
+ * included, and how it ended — `ok`, `failed` (error, bad status, unparseable) or `timeout` (the
+ * budget ran out). Tagged with the upstream's *name*, never its URL: names are a short fixed list,
+ * URLs are not, and each distinct tag value is a new time series someone pays to store.
+ */
+private fun upstreamTimer(name: String, outcome: String): Timer =
+    Timer.builder("tutorial.upstream.requests").tag("upstream", name).tag("outcome", outcome).register(meterRegistry)
 
 /**
  * The body of a 2xx response, or an [UpstreamException] naming the status.
@@ -110,7 +132,11 @@ private fun Throwable.isTimeout(): Boolean =
  * 5xx or a connection error. Not on a timeout (the budget is already spent) and not on 4xx (a rate
  * limit is not helped by asking again).
  */
-fun HttpClientConfig<*>.widgetClientDefaults() {
+fun HttpClientConfig<*>.widgetClientDefaults(openTelemetry: OpenTelemetry = Tracing.openTelemetry) {
+    // A span per outbound request, carrying `traceparent` so the service called can join the trace.
+    install(KtorClientTelemetry) {
+        setOpenTelemetry(openTelemetry)
+    }
     install(HttpTimeout) {
         requestTimeoutMillis = REQUEST_TIMEOUT_MS
         connectTimeoutMillis = CONNECT_TIMEOUT_MS

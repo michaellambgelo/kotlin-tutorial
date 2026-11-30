@@ -23,6 +23,9 @@
  */
 package dev.michaellamb.tutorial.stream
 
+import dev.michaellamb.tutorial.plugins.meterRegistry
+import io.micrometer.core.instrument.Gauge
+import java.util.concurrent.atomic.AtomicInteger
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule
 import dev.michaellamb.tutorial.widgets.NowDigest
@@ -71,6 +74,25 @@ internal fun digestFlow(sources: WidgetSources, pollInterval: Duration = POLL_IN
         // Wait out the interval, or less if something changes. Cancellable: a disconnect unwinds
         // the loop here.
         withTimeoutOrNull(pollInterval) { sources.revision.first { it != seen } }
+    }
+}
+
+/**
+ * `tutorial_stream_clients{transport}`: connections open right now. A gauge, not a counter — it
+ * goes down as well as up — and `finally` is what makes it honest: a client that disconnects ends
+ * the handler by cancellation, which skips everything except `finally`. It can lag a disconnect:
+ * the server only learns the client has gone when a write fails, which here is the next heartbeat
+ * or the one after (measured: back to 0 within about 30 s).
+ */
+private val sseClients = AtomicInteger().also { Gauge.builder("tutorial.stream.clients", it) { n -> n.toDouble() }.tag("transport", "sse").register(meterRegistry) }
+private val wsClients = AtomicInteger().also { Gauge.builder("tutorial.stream.clients", it) { n -> n.toDouble() }.tag("transport", "ws").register(meterRegistry) }
+
+private suspend fun counted(clients: AtomicInteger, block: suspend () -> Unit) {
+    clients.incrementAndGet()
+    try {
+        block()
+    } finally {
+        clients.decrementAndGet()
     }
 }
 
@@ -131,8 +153,10 @@ fun Route.digestStreamRoutes(sources: WidgetSources, pollInterval: Duration = PO
         }
         send(data = BuildInfo.startId, event = "version")
         val outbox = Outbox()
-        digestFlow(sources, pollInterval).collect { digest ->
-            outbox.eventsFor(digest).forEach { send(data = it.data, event = it.event) }
+        counted(sseClients) {
+            digestFlow(sources, pollInterval).collect { digest ->
+                outbox.eventsFor(digest).forEach { send(data = it.data, event = it.event) }
+            }
         }
     }
 
@@ -142,8 +166,10 @@ fun Route.digestStreamRoutes(sources: WidgetSources, pollInterval: Duration = PO
      * and strictly more work: no automatic reconnect, and a protocol upgrade some proxies mishandle.
      */
     webSocket("/ws/now") {
-        digestJsonFlow(sources, pollInterval).collect { payload ->
-            send(Frame.Text(payload))
+        counted(wsClients) {
+            digestJsonFlow(sources, pollInterval).collect { payload ->
+                send(Frame.Text(payload))
+            }
         }
     }
 }

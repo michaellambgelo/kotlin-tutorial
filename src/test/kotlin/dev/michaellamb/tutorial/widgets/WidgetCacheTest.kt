@@ -98,4 +98,25 @@ class WidgetCacheTest {
         cache.invalidate(key)
         assertEquals("b", read { "b" })
     }
+
+    @Test
+    fun `every answer is counted by how it was produced`() = runBlocking {
+        val meters = io.micrometer.core.instrument.simple.SimpleMeterRegistry()
+        val clock = TestClock()
+        val cache = WidgetCache(clock, meters = meters)
+        val key = CacheKey<String>("films")
+        val ttl = Duration.ofSeconds(60)
+        fun count(result: String) = meters.find("tutorial.cache.requests").tags("key", "films", "result", result).counter()?.count()?.toInt() ?: 0
+
+        cache.get(key, ttl) { "a" }                                   // fetched
+        cache.get(key, ttl) { error("not called") }                   // hit
+        clock.advance(Duration.ofSeconds(61))
+        cache.get(key, ttl) { throw UpstreamException("x", "down") }  // stale: the old copy is served
+        cache.get(key, ttl) { error("not called") }                   // stale again, without a new attempt
+        assertEquals(listOf(1, 1, 2, 0), listOf(count("fetched"), count("hit"), count("stale"), count("failed")))
+
+        val empty = CacheKey<String>("games")
+        runCatching { cache.get(empty, ttl) { throw UpstreamException("x", "down") } }
+        assertEquals(1, meters.find("tutorial.cache.requests").tags("key", "games", "result", "failed").counter()?.count()?.toInt())
+    }
 }

@@ -9,6 +9,9 @@
  */
 package dev.michaellamb.tutorial.plugins
 
+import io.ktor.server.request.path
+import io.opentelemetry.api.OpenTelemetry
+import io.opentelemetry.instrumentation.ktor.v3_0.KtorServerTelemetry
 import io.ktor.server.application.Application
 import io.ktor.server.application.install
 import io.ktor.server.metrics.micrometer.MicrometerMetrics
@@ -26,11 +29,24 @@ import java.util.UUID
  * `by lazy` (see /tour/properties): the registry is built once, on first touch, and every later read
  * gets the same instance — without the nullable `var` + null-check a hand-rolled singleton needs.
  */
+private val STREAM_PATHS = setOf("/stream/now", "/ws/now")
+
 val meterRegistry: PrometheusMeterRegistry by lazy {
     PrometheusMeterRegistry(PrometheusConfig.DEFAULT)
 }
 
-fun Application.configureMonitoring() {
+/**
+ * [openTelemetry] null = tracing off: the server plugin is not installed at all
+ * (see telemetry/Tracing.kt).
+ */
+fun Application.configureMonitoring(openTelemetry: OpenTelemetry? = null) {
+    // First, so the span is open — and its ids are on the log line — for everything after it.
+    if (openTelemetry != null) {
+        install(KtorServerTelemetry) {
+            setOpenTelemetry(openTelemetry)
+        }
+    }
+
     install(CallId) {
         // Trust an inbound correlation id so a request can be followed across services — Cloudflare
         // Tunnel sits in front of this app, and homelab-bot calls it directly.
@@ -50,5 +66,9 @@ fun Application.configureMonitoring() {
 
     install(MicrometerMetrics) {
         registry = meterRegistry
+        // A stream stays open for as long as a TV is on. Timed as a request it would drag the mean
+        // request time toward hours; open streams are counted by their own gauge instead
+        // (stream/DigestStream.kt).
+        filter { call -> call.request.path() !in STREAM_PATHS }
     }
 }

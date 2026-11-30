@@ -1,5 +1,6 @@
 package dev.michaellamb.tutorial.plugins
 
+import dev.michaellamb.tutorial.health.Readiness
 import dev.michaellamb.tutorial.BuildInfo
 import dev.michaellamb.tutorial.admin.AdminPaths
 import dev.michaellamb.tutorial.admin.adminHostFromEnv
@@ -116,14 +117,8 @@ fun Application.configureRouting(
         staticResources("/assets", "static").hide()
 
         homeRoutes(noteRepository)
-        healthRoutes()
+        healthRoutes(Readiness(mapOf("notesDb" to noteRepository::ping, "projectsDb" to projectRepository::ping)))
         signageRoutes(sources)
-
-        // Prometheus scrape target. MicrometerMetrics (plugins/Monitoring.kt) records the timings;
-        // this is the only place that renders them.
-        get("/metrics") {
-            call.respondText(meterRegistry.scrape(), ContentType.Text.Plain)
-        }
 
         // Type-safe routing from @Resource classes — see resources/TourArchive.kt.
         tourArchiveRoutes()

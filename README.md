@@ -18,7 +18,8 @@ Deployed to `node5` of the homelab Pi cluster, reachable at `https://kotlin-tuto
 |---|---|
 | `GET /` | interactive HTML directory of every route with live "Run ▶" buttons (kotlinx.html DSL). Leads with Notes + Widgets; the language tour follows below. Each card carries a **Docs ↗** link into Swagger |
 | `GET /swagger` | Swagger UI; the OpenAPI spec is inferred from the routing tree at compile time by Ktor's `openApi` plugin, then post-processed in `plugins/OpenApi.kt` (which also supplies the `operationId`, tag and summary Ktor leaves empty). Deep linking is on, so `…/swagger?docExpansion=none#/Tour/get_tour_variables` opens that one operation |
-| `GET /metrics` | Prometheus scrape target (Micrometer) |
+| `GET /metrics` | Prometheus scrape target (Micrometer). LAN only: 404 under a public hostname |
+| `GET /ready` | Readiness: 200 when both SQLite databases answer, 503 naming the one that does not |
 | `GET /archive`, `GET /archive/{name}` | Type-safe routing from `@Resource` classes — filters decoded into a constructor, not read from `call.parameters` |
 | `GET /htmx` | The smallest htmx page: click a control, swap in a fragment, no hand-written JavaScript |
 | `GET /htmx/chapter/{name}` | One tour chapter as an HTML fragment of runnable cards — swapped in by `/htmx`, and by the home page as each chapter scrolls into view |
@@ -173,6 +174,7 @@ All optional — widgets and admin degrade gracefully when unset.
 | `ADMIN_HOST` | admin portal hostname (port ignored) | — (portal layout off) |
 | `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD` | in-app Access token check on every admin route | — (check off) |
 | `HOMELAB_BOT_STATUS_URL` | hub status dots (homelab-bot `/apps.json`) | — ("status unknown") |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | tracing — base URL of an OTLP/HTTP collector (`http://172.17.0.1:4318` reaches the node's Alloy from inside the container) | — (tracing off, nothing exported) |
 | `NOTES_DB_PATH` | `/notes` SQLite file | `build/notes.db` (container: `/app/data/notes.db`) |
 | `PROJECTS_DB_PATH` | Projects SQLite file (widget + admin) | `build/projects.db` (container: `/app/data/projects.db`) |
 

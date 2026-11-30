@@ -21,6 +21,7 @@
  */
 package dev.michaellamb.tutorial.admin
 
+import dev.michaellamb.tutorial.telemetry.traceContext
 import dev.michaellamb.tutorial.widgets.NowEntry
 import dev.michaellamb.tutorial.widgets.NowStore
 import dev.michaellamb.tutorial.widgets.IntegrationConfig
@@ -159,7 +160,7 @@ fun Route.adminRoutes(
             onEntriesChanged()
             // Push the saved note to homelab-bot (#general) without blocking the response or
             // letting a bot-side hiccup fail the publish. Best-effort: no retry, failure logged.
-            call.application.launch { bestEffort("announce to homelab-bot") { NoteHook.announce(client, entry, integrations) } }
+            call.application.launch(traceContext()) { bestEffort("announce to homelab-bot") { NoteHook.announce(client, entry, integrations) } }
             if (call.isHtmxRequest) {
                 // A fresh, empty form and the new list. The notice is said here, before the list is
                 // re-read, so a list that fails to load cannot make a confirmed publish look lost.
@@ -179,7 +180,7 @@ fun Route.adminRoutes(
                 return@post call.respondNotes(NotesView(listError = DELETE_FAILED), part)
             }
             onEntriesChanged()
-            call.application.launch { bestEffort("retract from homelab-bot") { NoteHook.retract(client, id, integrations) } }
+            call.application.launch(traceContext()) { bestEffort("retract from homelab-bot") { NoteHook.retract(client, id, integrations) } }
             if (call.isHtmxRequest) {
                 call.respondNotes(NotesView(notice = NOTICES.getValue("deleted")), Part.ENTRIES)
             } else {

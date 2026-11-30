@@ -1,5 +1,7 @@
 package dev.michaellamb.tutorial
 
+import dev.michaellamb.tutorial.telemetry.Tracing
+import io.ktor.server.application.ApplicationStopped
 import dev.michaellamb.tutorial.admin.adminHostFromEnv
 import dev.michaellamb.tutorial.auth.CloudflareAccess
 import dev.michaellamb.tutorial.plugins.configureAuthentication
@@ -31,8 +33,16 @@ fun Application.moduleWith(adminHost: String?) {
     // can't disagree about whether the Access check is on.
     val access = CloudflareAccess.fromEnv()
     if (access == null) log.warn("Cloudflare Access token check is OFF (CF_ACCESS_TEAM_DOMAIN / CF_ACCESS_AUD unset)")
+    // Tracing is off unless an endpoint is given (telemetry/Tracing.kt). Set before the shared
+    // HTTP client is built in configureDependencies(), which picks it up when constructed.
+    val tracing = Tracing.sdkFor(System.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
+    if (tracing != null) {
+        Tracing.openTelemetry = tracing
+        monitor.subscribe(ApplicationStopped) { tracing.close() } // flushes what is still queued
+    }
+    log.info("tracing {}", if (tracing != null) "on" else "off (OTEL_EXPORTER_OTLP_ENDPOINT not set)")
     configureDependencies()
-    configureMonitoring()
+    configureMonitoring(openTelemetry = tracing)
     // Install before routing so it wraps every handler's failures.
     configureStatusPages()
     configureSerialization()

@@ -18,6 +18,9 @@
  */
 package dev.michaellamb.tutorial.widgets
 
+import dev.michaellamb.tutorial.plugins.meterRegistry
+import io.micrometer.core.instrument.Counter
+import io.micrometer.core.instrument.MeterRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -34,6 +37,7 @@ class WidgetCache(
     private val clock: Clock = Clock.systemUTC(),
     private val staleFor: Duration = Duration.ofHours(1),
     private val retryAfter: Duration = Duration.ofSeconds(15),
+    private val meters: MeterRegistry = meterRegistry,
 ) {
     private class Slot {
         val mutex = Mutex()
@@ -56,11 +60,14 @@ class WidgetCache(
             val now = clock.instant()
             @Suppress("UNCHECKED_CAST")
             val cached = slot.value as T?
-            if (cached != null && now.isBefore(slot.fetchedAt.plus(ttl))) return@withLock cached
+            if (cached != null && now.isBefore(slot.fetchedAt.plus(ttl))) return@withLock cached.also { count(key, "hit") }
 
             val stale = cached?.takeIf { now.isBefore(slot.fetchedAt.plus(staleFor)) }
             slot.failure?.let { recent ->
-                if (now.isBefore(slot.failedAt.plus(retryAfter))) return@withLock stale ?: throw recent
+                if (now.isBefore(slot.failedAt.plus(retryAfter))) {
+                    count(key, if (stale != null) "stale" else "failed")
+                    return@withLock stale ?: throw recent
+                }
             }
 
             try {
@@ -68,6 +75,7 @@ class WidgetCache(
                     slot.value = it
                     slot.fetchedAt = clock.instant()
                     slot.failure = null
+                    count(key, "fetched")
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -78,9 +86,19 @@ class WidgetCache(
                 // only, because client exception messages can contain a URL with a key in it.
                 val why = if (e is UpstreamException) e.message else e::class.simpleName
                 log.warn("cache '{}': fetch failed ({}); serving {}", key.name, why, if (stale != null) "stale copy" else "nothing")
+                count(key, if (stale != null) "stale" else "failed")
                 stale ?: throw e
             }
         }
+    }
+
+    /**
+     * `tutorial_cache_requests_total{key, result}`: `hit` (fresh copy), `fetched` (went upstream and
+     * got it), `stale` (upstream failing, old copy served) or `failed` (nothing to serve). The hit
+     * ratio is hit / total; a rising `stale` is an outage the visitors did not see.
+     */
+    private fun count(key: CacheKey<*>, result: String) {
+        Counter.builder("tutorial.cache.requests").tag("key", key.name).tag("result", result).register(meters).increment()
     }
 
     /** [get], with a failure that has no stale copy to fall back on returned as null. */
