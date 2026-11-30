@@ -8,10 +8,11 @@
  * client without them sharing state: each SSE session gets its own execution of the builder, and so
  * each client gets a value immediately on connect rather than waiting for the next tick.
  *
- * It meets a **hot** flow in one place. `WidgetSources.changes` is a `SharedFlow`: one stream of
- * "something just changed" nudges, shared by every subscriber, with no memory of the past. Each
- * cold loop waits for *either* its timer *or* a nudge (`withTimeoutOrNull { changes.first() }`), so
- * a note published in the admin form reaches every open screen at once instead of within a minute.
+ * It meets a **hot** flow in one place. `WidgetSources.revision` is a `StateFlow`: one counter of
+ * "something just changed", shared by every reader and always holding its latest value. Each cold
+ * loop waits for *either* its timer *or* the counter to move (`withTimeoutOrNull { revision.first
+ * { it != seen } }`), so a note published in the admin form reaches every open screen at once
+ * instead of within a minute.
  *
  * Structured concurrency does the cleanup: the flow's `while (true)` loop has no exit condition, but
  * when the browser disconnects Ktor cancels the session's coroutine, the wait throws
@@ -63,11 +64,13 @@ private val POLL_INTERVAL = 60.seconds
  */
 internal fun digestFlow(sources: WidgetSources, pollInterval: Duration = POLL_INTERVAL): Flow<NowDigest> = flow {
     while (true) {
+        // Read the change counter *before* building, so a change made during the build is not lost:
+        // the wait below returns at once if the counter has already moved on.
+        val seen = sources.revision.value
         emit(buildDigest(sources))
-        // Wait out the interval, or less if a nudge arrives. Cancellable: a disconnect unwinds the
-        // loop here. A nudge sent while the digest above was being built is not seen (the shared
-        // flow has no replay) — the next timed pass picks that change up instead.
-        withTimeoutOrNull(pollInterval) { sources.changes.first() }
+        // Wait out the interval, or less if something changes. Cancellable: a disconnect unwinds
+        // the loop here.
+        withTimeoutOrNull(pollInterval) { sources.revision.first { it != seen } }
     }
 }
 

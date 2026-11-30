@@ -12,10 +12,10 @@
  */
 package dev.michaellamb.tutorial.widgets
 
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import io.ktor.client.HttpClient
 import io.ktor.http.ContentType
 import io.ktor.server.application.ApplicationCall
@@ -46,17 +46,18 @@ class WidgetSources(val client: HttpClient, val cache: WidgetCache, val config: 
     suspend fun updates(): List<NowEntry>? = cache.getOrNull(UPDATES, WIDGET_TTL) { nowStore.list() }
 
     /**
-     * Emits when something is known to have changed before the cache would notice. No replay and a
-     * one-slot buffer: a nudge only means "look again", so a missed or merged one costs nothing —
-     * the next timed poll catches up.
+     * Counts changes this service made itself, before the cache would notice them. A `StateFlow`
+     * rather than a stream of events on purpose: a reader notes the number, does its work, then
+     * waits for the number to differ — so a change that lands *while* it was working is still seen.
+     * An event with no memory would have been missed.
      */
-    private val nudges = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val changes: SharedFlow<Unit> = nudges.asSharedFlow()
+    private val changeCount = MutableStateFlow(0)
+    val revision: StateFlow<Int> = changeCount.asStateFlow()
 
     /** The admin form published or deleted a note: drop the cached list and wake the live streams. */
     fun updatesChanged() {
         cache.invalidate(UPDATES)
-        nudges.tryEmit(Unit)
+        changeCount.update { it + 1 }
     }
 }
 
