@@ -19,7 +19,8 @@
  *
  * Two filters decide what leaves the process:
  *  - [RequestWorkSampler] — *which* spans: work done for a request, not the service's housekeeping.
- *  - [RedactingSpanExporter] — *what is in them*: no URL paths or query strings, no error messages.
+ *  - [RedactingSpanExporter] — *what is in them*: no URL paths or query strings, no error messages,
+ *    nothing about the visitor.
  *    The Steam Web API takes its key in the query string.
  */
 package dev.michaellamb.tutorial.telemetry
@@ -148,7 +149,9 @@ object RequestWorkSampler : Sampler {
  * which hides the same message from the logs for the same reason). So:
  *  - `url.full` is cut down to `scheme://host:port`;
  *  - `url.query` is dropped;
- *  - an error keeps its type and loses its message and stack trace.
+ *  - an error keeps its type and loses its message and stack trace;
+ *  - the visitor's address and browser string are dropped. This is a public site, and a trace needs
+ *    to say what the service did, not who asked.
  *
  * Done at export rather than per call site, so a fetch added later cannot forget it.
  */
@@ -162,6 +165,7 @@ class RedactingSpanExporter(private val delegate: SpanExporter) : SpanExporter {
         val cleaned = original.toBuilder()
             .apply { original.get(URL_FULL)?.let { put(URL_FULL, originOf(it)) } }
             .remove(URL_QUERY)
+            .apply { VISITOR.forEach { remove(it) } }
             .build()
         val events = span.events.map { event ->
             if (event.attributes.get(EXCEPTION_MESSAGE) == null && event.attributes.get(EXCEPTION_STACKTRACE) == null) {
@@ -187,6 +191,10 @@ class RedactingSpanExporter(private val delegate: SpanExporter) : SpanExporter {
     companion object {
         private val URL_FULL = AttributeKey.stringKey("url.full")
         private val URL_QUERY = AttributeKey.stringKey("url.query")
+        /** Who made the request: the tunnel passes the visitor's real address in `X-Forwarded-For`. */
+        private val VISITOR = listOf("client.address", "client.port", "network.peer.address", "network.peer.port")
+            .map { AttributeKey.stringKey(it) } + AttributeKey.longKey("client.port") + AttributeKey.longKey("network.peer.port") +
+            AttributeKey.stringKey("user_agent.original")
         private val EXCEPTION_MESSAGE = AttributeKey.stringKey("exception.message")
         private val EXCEPTION_STACKTRACE = AttributeKey.stringKey("exception.stacktrace")
 

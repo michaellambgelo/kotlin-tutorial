@@ -248,6 +248,22 @@ class TracingTest {
         finished.forEach { assertTrue(SECRET !in it.everything(), "${it.kind} span: ${it.everything()}") }
     }
 
+    @Test
+    fun `a visitor's address and browser are not exported`() = testApplication {
+        mount()
+        client.get("/widgets/steam") {
+            header("X-Forwarded-For", "203.0.113.9")      // what the tunnel adds: the visitor's real address
+            header("CF-Connecting-IP", "203.0.113.9")
+            header(HttpHeaders.UserAgent, "MarkerBrowser/9.9")
+        }
+        val finished = spans.finishedSpanItems
+        assertEquals(2, finished.size)
+        finished.forEach {
+            assertTrue("203.0.113.9" !in it.everything(), "${it.kind} span: ${it.everything()}")
+            assertTrue("MarkerBrowser" !in it.everything(), "${it.kind} span: ${it.everything()}")
+        }
+    }
+
     // ---- meters ----
 
     @Test
