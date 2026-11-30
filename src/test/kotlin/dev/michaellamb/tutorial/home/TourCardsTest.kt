@@ -108,6 +108,10 @@ class TourCardsTest {
         val js = client.get("/assets/js/tour-run.js")
         assertEquals(HttpStatusCode.OK, js.status)
         assertContains(js.bodyAsText(), "htmx.defineExtension('tour-run'")
+        // Its name has no version, so a day-long cache would serve yesterday's script against
+        // today's markup. Versioned files keep the long cache.
+        assertEquals("no-cache", js.headers[HttpHeaders.CacheControl])
+        assertContains(client.get("/assets/js/htmx-2.0.11.min.js").headers[HttpHeaders.CacheControl].orEmpty(), "max-age=86400")
     }
 
     @Test

@@ -13,7 +13,7 @@
  * distinction between "a freshness lifetime" (Cache-Control) and "a validator" (ETag) is the point.
  *
  * Two paths get rules of their own: `/ui/` (the home page's fragments — never stored) and
- * `/assets/` (vendored scripts with the version in the file name — a day, scripts only).
+ * `/assets/` (scripts with a version in the file name — a day; any other script — `no-cache`).
  *
  * Kotlin note: `when` over a nullable subject (see /tour/control-flow), returning `null` for "no
  * opinion", which is how Ktor's options provider signals "some other handler decides".
@@ -40,6 +40,9 @@ private const val DEGRADED_MAX_AGE_SECONDS = 15
 private const val STATIC_MAX_AGE_SECONDS = 600
 private const val ASSET_MAX_AGE_SECONDS = 86_400
 
+/** `htmx-2.0.11.min.js` yes, `tour-run.js` no. */
+private val VERSIONED_ASSET = Regex("""-\d+(\.\d+)+(\.min)?\.js$""")
+
 fun Application.configureHttp(adminHost: String? = adminHostFromEnv()) {
     install(ConditionalHeaders)
 
@@ -59,7 +62,14 @@ fun Application.configureHttp(adminHost: String? = adminHostFromEnv()) {
                 // body, not a script) must not be remembered for a day. The status is not reliably
                 // set yet when this runs, so the content type is the test.
                 path.startsWith("/assets/") && outgoing.contentType?.contentSubtype == "javascript" ->
-                    CachingOptions(CacheControl.MaxAge(ASSET_MAX_AGE_SECONDS, visibility = CacheControl.Visibility.Public))
+                    if (VERSIONED_ASSET.containsMatchIn(path)) {
+                        // The version is in the name, so a new version is a new URL: safe to keep.
+                        CachingOptions(CacheControl.MaxAge(ASSET_MAX_AGE_SECONDS, visibility = CacheControl.Visibility.Public))
+                    } else {
+                        // Our own script, edited in place: may be stored, must be revalidated each time
+                        // (static files carry Last-Modified, so that is a cheap 304).
+                        CachingOptions(CacheControl.NoCache(null))
+                    }
                 // Matches the widgets' own 60s data TTL (WidgetSources) — the blog embeds these on every page view.
                 // An "unavailable" fragment gets a much shorter life, or the edge would keep serving
                 // it for a minute after the upstream is back.

@@ -88,7 +88,7 @@ The home page is complete without JavaScript: the notes list and health badge ar
 
 Widget cards fetch their `/widgets/*` fragment when scrolled into view; without JavaScript each shows a link to the widget.
 
-Tour cards load one chapter at a time (`GET /htmx/chapter/{name}`); until then, and without JavaScript, each chapter is a list of links to its routes. A card's **Run ▶** puts the live response into the card as text (`hx-swap="textContent"`), prefixed with the status line. The Kotlin snippets are highlighted on the server. The page has no inline script; the only hand-written JavaScript served is `static/js/tour-run.js`, a ~15-line htmx extension that sends a POST card's textarea as the raw JSON body and shows an error response inside the card.
+Tour cards load one chapter at a time (`GET /htmx/chapter/{name}`); until then, and without JavaScript, each chapter is a list of links to its routes. A card's **Run ▶** puts the live response into the card as text (`hx-swap="textContent"`), prefixed with the status code (`// HTTP 200`). The Kotlin snippets are highlighted on the server. The page has no inline script; the only hand-written JavaScript served is `static/js/tour-run.js`, a ~15-line htmx extension that sends a POST card's textarea as the raw JSON body and shows an error response inside the card.
 
 ### CRUD (`/notes`)
 

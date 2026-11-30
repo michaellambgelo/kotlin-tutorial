@@ -10,6 +10,9 @@
  *     can express neither.
  *  2. Show an error response in one place only. htmx's response handling is page-wide; here a
  *     400 from a card belongs in that card's result box and nowhere else.
+ *
+ * Cached with `no-cache` (revalidated on every load) because this file's name has no version in
+ * it — see plugins/Http.kt.
  */
 htmx.defineExtension('tour-run', {
   onEvent: function (name, evt) {
@@ -21,7 +24,14 @@ htmx.defineExtension('tour-run', {
       evt.detail.shouldSwap = true; // errors included: the response body is the lesson
       evt.detail.isError = false;
       evt.detail.target.classList.toggle('err', xhr.status >= 400);
-      evt.detail.serverResponse = '// ' + xhr.status + ' ' + xhr.statusText + '\n' + evt.detail.serverResponse;
+      // The code only: HTTP/2 (the public site, behind Cloudflare) has no reason phrase to show.
+      evt.detail.serverResponse = '// HTTP ' + xhr.status + '\n' + evt.detail.serverResponse;
+    }
+    if (name === 'htmx:sendError') {
+      // No response at all (server down, network gone): say so instead of leaving the card unchanged.
+      var result = evt.detail.elt.closest('.card').querySelector('.result');
+      result.classList.add('err');
+      result.textContent = '// request failed: no response from the server';
     }
     return true;
   },

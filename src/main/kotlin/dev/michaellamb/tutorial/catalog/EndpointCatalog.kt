@@ -1,7 +1,7 @@
 /*
  * The endpoint catalog — one description of this service's routes, consumed by two surfaces.
  *
- * Pedagogical focus: a single source of truth rendered two ways. The home page (home/HomeRoutes.kt)
+ * Pedagogical focus: a single source of truth rendered two ways. The home page (home/TourCards.kt)
  * turns these into interactive cards; the OpenAPI post-processor (plugins/OpenApi.kt) folds the same
  * summaries into the generated spec. Keeping them in one place is what lets a card link straight at
  * its own Swagger operation — [swaggerHref] and the spec's operationId are both minted from
