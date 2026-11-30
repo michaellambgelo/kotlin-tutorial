@@ -20,6 +20,10 @@ data class IntegrationConfig(
     /** homelab-bot's note webhook. Both must be set, or publishing a note does not post to Discord. */
     val noteHookUrl: String? = null,
     val noteHookSecret: String? = null,
+    /** The now-store Worker, and the Access service token it requires (omitted against a local store). */
+    val nowStoreUrl: String = "https://now-store.michaellamb.dev",
+    val accessClientId: String? = null,
+    val accessClientSecret: String? = null,
 ) {
     val steamConfigured: Boolean get() = steamApiKey != null && steamId != null
 
@@ -37,6 +41,9 @@ data class IntegrationConfig(
                 githubToken = read("GITHUB_TOKEN"),
                 noteHookUrl = read("HOMELAB_BOT_NOTE_HOOK_URL"),
                 noteHookSecret = read("NOTE_HOOK_SECRET"),
+                nowStoreUrl = read("NOW_STORE_URL") ?: defaults.nowStoreUrl,
+                accessClientId = read("CF_ACCESS_CLIENT_ID"),
+                accessClientSecret = read("CF_ACCESS_CLIENT_SECRET"),
             )
         }
     }

@@ -36,7 +36,10 @@ class WidgetSources(val client: HttpClient, val cache: WidgetCache, val config: 
 
     suspend fun cluster(): List<ServiceGroup>? = cache.getOrNull(CLUSTER, WIDGET_TTL) { fetchKumaStatus(client, config) }
 
-    suspend fun updates(): List<NowEntry>? = cache.getOrNull(UPDATES, WIDGET_TTL) { NowStore.list(client) }
+    /** The one now-store client: the widgets read through it and the admin form writes through it. */
+    val nowStore = NowStore(client, config)
+
+    suspend fun updates(): List<NowEntry>? = cache.getOrNull(UPDATES, WIDGET_TTL) { nowStore.list() }
 
     /** The admin form published or deleted a note: drop the cached list so readers see it at once. */
     fun updatesChanged() = cache.invalidate(UPDATES)
