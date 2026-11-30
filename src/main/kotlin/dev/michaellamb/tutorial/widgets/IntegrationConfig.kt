@@ -17,6 +17,9 @@ data class IntegrationConfig(
     val kumaSlug: String? = null,
     val githubUser: String = "michaellambgelo",
     val githubToken: String? = null,
+    /** homelab-bot's note webhook. Both must be set, or publishing a note does not post to Discord. */
+    val noteHookUrl: String? = null,
+    val noteHookSecret: String? = null,
 ) {
     val steamConfigured: Boolean get() = steamApiKey != null && steamId != null
 
@@ -32,6 +35,8 @@ data class IntegrationConfig(
                 kumaSlug = read("UPTIME_KUMA_STATUS_SLUG"),
                 githubUser = read("GITHUB_USERNAME") ?: defaults.githubUser,
                 githubToken = read("GITHUB_TOKEN"),
+                noteHookUrl = read("HOMELAB_BOT_NOTE_HOOK_URL"),
+                noteHookSecret = read("NOTE_HOOK_SECRET"),
             )
         }
     }

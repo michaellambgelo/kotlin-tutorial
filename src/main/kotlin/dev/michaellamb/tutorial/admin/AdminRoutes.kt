@@ -17,6 +17,7 @@ package dev.michaellamb.tutorial.admin
 
 import dev.michaellamb.tutorial.widgets.NowEntry
 import dev.michaellamb.tutorial.widgets.NowStore
+import dev.michaellamb.tutorial.widgets.IntegrationConfig
 import dev.michaellamb.tutorial.widgets.UpstreamException
 import io.ktor.client.HttpClient
 import io.ktor.http.ContentType
@@ -60,8 +61,8 @@ private val VALID_EXPIRY = setOf("today", "day", "week")
 
 /** The `?error=` values the notes page understands. A fixed set: the query string is never echoed. */
 private val ERROR_MESSAGES = mapOf(
-    "publish" to "That note was not published — the store did not accept it. Nothing was posted to Discord.",
-    "delete" to "That note was not deleted — the store did not confirm it. It is still live.",
+    "publish" to "The store did not confirm that note, so it may not have been published. Nothing was posted to Discord — check the list below before trying again.",
+    "delete" to "The store did not confirm that delete, so the note may still be live. Its Discord post was left in place.",
 )
 
 private val log = LoggerFactory.getLogger("dev.michaellamb.tutorial.admin.AdminRoutes")
@@ -81,6 +82,7 @@ fun Route.adminRoutes(
     client: HttpClient,
     paths: AdminPaths = AdminPaths.PORTAL,
     onEntriesChanged: () -> Unit = {},
+    integrations: IntegrationConfig = IntegrationConfig.fromEnv(),
 ) {
     route(paths.notes) {
         // Route-scoped: these JS-free form POSTs are the CSRF-vulnerable surface, and applying
@@ -111,7 +113,7 @@ fun Route.adminRoutes(
             onEntriesChanged()
             // Push the saved note to homelab-bot (#general) without blocking the redirect or
             // letting a bot-side hiccup fail the publish. Best-effort: no retry, failure logged.
-            call.application.launch { bestEffort("announce to homelab-bot") { NoteHook.announce(client, entry) } }
+            call.application.launch { bestEffort("announce to homelab-bot") { NoteHook.announce(client, entry, integrations) } }
             call.respondRedirect(paths.notes)
         }
 
@@ -124,7 +126,7 @@ fun Route.adminRoutes(
                 return@post call.respondRedirect("${paths.notes}?error=delete")
             }
             onEntriesChanged()
-            call.application.launch { bestEffort("retract from homelab-bot") { NoteHook.retract(client, id) } }
+            call.application.launch { bestEffort("retract from homelab-bot") { NoteHook.retract(client, id, integrations) } }
             call.respondRedirect(paths.notes)
         }
     }

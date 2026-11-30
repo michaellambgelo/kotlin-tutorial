@@ -104,7 +104,7 @@ fun Application.configureRouting(
                 behindAccess(access) {
                     adminHubRoutes(widgetClient)
                     adminNavRoutes()
-                    adminRoutes(widgetClient, AdminPaths.PORTAL, onEntriesChanged = sources::updatesChanged)
+                    adminRoutes(widgetClient, AdminPaths.PORTAL, onEntriesChanged = sources::updatesChanged, integrations = integrations)
                     projectsAdminRoutes(projectRepository, AdminPaths.PORTAL)
                 }
             }.hide()

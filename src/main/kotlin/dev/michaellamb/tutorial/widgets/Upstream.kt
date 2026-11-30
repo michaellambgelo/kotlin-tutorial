@@ -18,6 +18,8 @@ import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.HttpRequestRetry
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
+import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.network.sockets.ConnectTimeoutException
 import io.ktor.client.network.sockets.SocketTimeoutException
 import io.ktor.client.statement.HttpResponse
@@ -38,7 +40,14 @@ internal object Budgets {
     val STEAM: Duration = Duration.ofSeconds(3)
     val KUMA: Duration = Duration.ofSeconds(3)
     val NOW_STORE: Duration = Duration.ofSeconds(3)
-    val BOT_HOOK: Duration = Duration.ofSeconds(2)
+    /**
+     * Longer than the rest: homelab-bot answers only after Discord has accepted the message, and
+     * the call runs off the request path, so waiting costs the admin nothing. Cutting it short
+     * would also close the connection and could cancel the bot's post half-way.
+     */
+    val BOT_HOOK: Duration = Duration.ofSeconds(10)
+    /** A write to the store: allowed longer than a read, because a timeout leaves it unknown whether it landed. */
+    val NOW_STORE_WRITE: Duration = Duration.ofSeconds(6)
 }
 
 /** Wrapper so a block that legitimately returns null is told apart from a timeout. */
@@ -72,7 +81,18 @@ internal suspend fun HttpResponse.bodyOrFail(name: String): String {
     return bodyAsText()
 }
 
-/** Per-attempt timeouts, shorter than every budget above so one retry can still fit. */
+/**
+ * Gives one request the whole of [budget], overriding the client-wide per-attempt timeout below.
+ * For the calls that are not retried and are worth waiting for (writes, the bot hook).
+ */
+internal fun HttpRequestBuilder.allow(budget: Duration) {
+    timeout {
+        requestTimeoutMillis = budget.toMillis()
+        socketTimeoutMillis = budget.toMillis()
+    }
+}
+
+/** Per-attempt timeouts for reads, shorter than the read budgets above so one retry can still fit. */
 private const val REQUEST_TIMEOUT_MS = 2_500L
 private const val CONNECT_TIMEOUT_MS = 1_500L
 private const val RETRY_DELAY_MS = 250L

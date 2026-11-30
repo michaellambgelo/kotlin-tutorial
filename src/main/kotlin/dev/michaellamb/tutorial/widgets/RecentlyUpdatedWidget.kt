@@ -95,6 +95,7 @@ object NowStore {
         }
         val response = client.post("$baseUrl/entries") {
             accessHeaders()
+            allow(Budgets.NOW_STORE_WRITE)
             contentType(ContentType.Application.Json)
             setBody(nowStoreMapper.writeValueAsString(payload))
         }

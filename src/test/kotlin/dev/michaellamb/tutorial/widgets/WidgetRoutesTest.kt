@@ -29,6 +29,8 @@ import io.ktor.server.plugins.di.dependencies
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
 import org.junit.jupiter.api.io.TempDir
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.time.Duration
 import java.util.UUID
@@ -72,6 +74,7 @@ class WidgetRoutesTest {
         "api.steampowered.com" to { json(STEAM) },
         "api.github.com" to { json(GITHUB) },
         "kuma.test" to { req -> json(if ("heartbeat" in req.url.encodedPath) KUMA_HEARTBEAT else KUMA_PAGE) },
+        "bot.test" to { req -> respond("", if (req.method == HttpMethod.Post) HttpStatusCode.Accepted else HttpStatusCode.NoContent) },
         NOW_STORE_HOST to { req ->
             when (req.method) {
                 HttpMethod.Get -> json(ENTRIES)
@@ -91,7 +94,10 @@ class WidgetRoutesTest {
                 provide<HttpClient> { HttpClient(engine) { widgetClientDefaults() } }
                 provide<WidgetCache> { WidgetCache(clock) }
                 provide<IntegrationConfig> {
-                    IntegrationConfig(steamApiKey = "k", steamId = "1", kumaBaseUrl = "https://kuma.test", kumaSlug = "home")
+                    IntegrationConfig(
+                        steamApiKey = "k", steamId = "1", kumaBaseUrl = "https://kuma.test", kumaSlug = "home",
+                        noteHookUrl = "http://bot.test/hooks/now-entry", noteHookSecret = "s3cret",
+                    )
                 }
             }
             configureDependencies()
@@ -109,6 +115,11 @@ class WidgetRoutesTest {
         suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData = { json(body, status) }
 
     private fun requestsTo(host: String) = seen.count { " $host/" in it }
+
+    /** The hook call is launched after the redirect is sent, so give it a moment to arrive. */
+    private suspend fun awaitHook(expected: String) {
+        withTimeout(3_000) { while (expected !in seen) delay(10) }
+    }
 
     // ---- healthy ----
 
@@ -206,6 +217,19 @@ class WidgetRoutesTest {
     }
 
     @Test
+    fun `an upstream slower than the client timeout degrades like any other failure`() = testApplication {
+        mount()
+        // The path production takes: the client's own 2.5s request timeout fires before the 3s
+        // budget. It must arrive as a failure (fragment, remembered), not as a cancellation.
+        script["api.steampowered.com"] = { delay(60_000); json(STEAM) }
+        val body = client.get("/widgets/steam").bodyAsText()
+        assertTrue("unavailable right now" in body, body)
+        assertEquals(1, requestsTo("api.steampowered.com"), "a timeout is not retried")
+        client.get("/widgets/steam")
+        assertEquals(1, requestsTo("api.steampowered.com"), "and the failure was remembered")
+    }
+
+    @Test
     fun `a failing GET is tried twice, then left alone until the retry window passes`() = testApplication {
         mount()
         script["api.steampowered.com"] = down(HttpStatusCode.BadGateway)
@@ -230,7 +254,39 @@ class WidgetRoutesTest {
         script[NOW_STORE_HOST] = down(HttpStatusCode.Forbidden)
         val response = adminPost("/notes/entries/abc/delete")
         assertEquals("/notes?error=delete", response.headers[HttpHeaders.Location])
+        delay(200) // long enough for a wrongly launched retract to have reached the scripted bot
         assertEquals(listOf("DELETE $NOW_STORE_HOST/entries/abc"), seen, "DELETE is not retried and no hook is called")
+    }
+
+    @Test
+    fun `a confirmed delete retracts the Discord post, with the bearer secret`() = testApplication {
+        mount()
+        var auth: String? = null
+        script["bot.test"] = { req -> auth = req.headers[HttpHeaders.Authorization]; respond("", HttpStatusCode.NoContent) }
+        assertEquals("/notes", adminPost("/notes/entries/abc/delete").headers[HttpHeaders.Location])
+        awaitHook("DELETE bot.test/hooks/now-entry/abc")
+        assertEquals("Bearer s3cret", auth)
+    }
+
+    @Test
+    fun `a confirmed publish announces the stored note once`() = testApplication {
+        mount()
+        script[NOW_STORE_HOST] = { json(ENTRY, HttpStatusCode.Created) }
+        assertEquals("/notes", adminPost("/notes/entries", "body" to "Shipped it").headers[HttpHeaders.Location])
+        awaitHook("POST bot.test/hooks/now-entry")
+        delay(200)
+        assertEquals(1, requestsTo("bot.test"))
+    }
+
+    @Test
+    fun `a bot that is down does not fail the publish`() = testApplication {
+        mount()
+        script[NOW_STORE_HOST] = { json(ENTRY, HttpStatusCode.Created) }
+        script["bot.test"] = down(HttpStatusCode.ServiceUnavailable)
+        assertEquals("/notes", adminPost("/notes/entries", "body" to "Shipped it").headers[HttpHeaders.Location])
+        awaitHook("POST bot.test/hooks/now-entry")
+        delay(200)
+        assertEquals(1, requestsTo("bot.test"), "the hook POST is not retried either")
     }
 
     @Test
@@ -238,6 +294,7 @@ class WidgetRoutesTest {
         mount()
         script[NOW_STORE_HOST] = down(HttpStatusCode.NotFound)
         assertEquals("/notes", adminPost("/notes/entries/abc/delete").headers[HttpHeaders.Location])
+        awaitHook("DELETE bot.test/hooks/now-entry/abc") // gone from the page either way, so the post goes too
     }
 
     @Test
@@ -247,6 +304,8 @@ class WidgetRoutesTest {
         val response = adminPost("/notes/entries", "body" to "Shipped it")
         assertEquals("/notes?error=publish", response.headers[HttpHeaders.Location])
         assertEquals(1, requestsTo(NOW_STORE_HOST), "a retried POST would publish the note twice")
+        delay(200)
+        assertEquals(0, requestsTo("bot.test"))
     }
 
     @Test
@@ -264,8 +323,8 @@ class WidgetRoutesTest {
     fun `the error banner shows a fixed message and never echoes the query string`() = testApplication {
         mount()
         suspend fun page(query: String) = client.get("/notes?error=$query") { header(HttpHeaders.Host, ADMIN) }.bodyAsText()
-        assertTrue("was not deleted" in page("delete"))
-        assertTrue("was not published" in page("publish"))
+        assertTrue("did not confirm that delete" in page("delete"))
+        assertTrue("may not have been published" in page("publish"))
         val odd = page("%3Cscript%3Ealert(1)%3C/script%3E")
         assertFalse("alert(1)" in odd)
         assertFalse("role=\"alert\"" in odd)

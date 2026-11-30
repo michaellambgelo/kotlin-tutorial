@@ -93,7 +93,10 @@ class WidgetCache(
             null
         }
 
-    /** Forget [key], so the next read fetches. Called after the admin form changes the data. */
+    /**
+     * Forget [key] entirely — value, stale copy and any remembered failure — so the next read
+     * fetches. Called after the admin form changes the data, when the old copy is known to be wrong.
+     */
     fun invalidate(key: CacheKey<*>) {
         slots.remove(key.name)
     }
