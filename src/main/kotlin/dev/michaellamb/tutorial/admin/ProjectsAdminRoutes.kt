@@ -191,11 +191,13 @@ fun Route.projectsAdminRoutes(repo: ProjectRepository, paths: AdminPaths = Admin
         post("/{id}/update") {
             val id = call.idParam()
             val form = ProjectForm.of(call.receiveParameters())
-            if (id != null && form.errors.isNotEmpty()) {
+            // Existence first: a rejected form for a row deleted in another tab has no row to reopen.
+            if (id == null || repo.get(id) == null) return@post call.listOrRedirect(GONE)
+            if (form.errors.isNotEmpty()) {
                 val part = if (call.isHtmxRequest) ProjectsPart.LIST else ProjectsPart.PAGE
                 return@post call.respondProjects(ProjectsView(editingId = id, editing = form, editRejected = true), part)
             }
-            val saved = id?.let { repo.update(it, form.toInput()) }
+            val saved = repo.update(id, form.toInput())
             call.listOrRedirect(if (saved == null) GONE else "Saved.")
         }
 

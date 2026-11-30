@@ -414,6 +414,10 @@ class AdminFormsTest {
         assertFalse("beta" in deleted.select(".title-row a").eachText())
         // A second click on a row that is already gone is answered, not an error.
         assertContains(post("/projects/$id/delete", htmx = true).fragment().selectFirst("[role=status]")!!.text(), "no longer exists")
+        // So is saving it from a tab that still had it open — even with a form that would be refused.
+        val late = post("/projects/$id/update", "name" to "", "url" to "nope", htmx = true)
+        assertEquals(HttpStatusCode.OK, late.status)
+        assertContains(late.fragment().selectFirst("[role=status]")!!.text(), "no longer exists")
     }
 
     private companion object {

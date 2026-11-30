@@ -311,6 +311,21 @@ class AdminHostTest {
     // ---- Access token check ----
 
     @Test
+    fun `with the Access check on, a signed-in admin page still gets htmx from this host`() = testApplication {
+        mount(withAccess = true)
+        val page = getOn("/projects", ADMIN, token())
+        assertEquals(HttpStatusCode.OK, page.status)
+        val src = Regex("""<script src="(/assets/js/htmx-[^"]+)"""").find(page.bodyAsText())!!.groupValues[1]
+        // The script is a public file outside the Access block; the browser fetches it with the same
+        // cookie anyway, and at the edge the whole hostname is behind Access.
+        assertEquals(HttpStatusCode.OK, getOn(src, ADMIN, token()).status)
+        assertEquals(HttpStatusCode.OK, getOn(src, ADMIN).status)
+        // An htmx request without a token is refused like any other, never answered with a fragment.
+        val refused = client.get("/projects") { on(ADMIN); header("HX-Request", "true") }
+        assertEquals(HttpStatusCode.Forbidden, refused.status)
+    }
+
+    @Test
     fun `valid Access token is let through`() = testApplication {
         mount(withAccess = true)
         assertEquals(HttpStatusCode.OK, getOn("/projects", ADMIN, token()).status)

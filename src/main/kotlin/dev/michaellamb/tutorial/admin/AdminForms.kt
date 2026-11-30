@@ -97,6 +97,9 @@ internal val ADMIN_FORM_CSS = """
 [hidden] { display: none !important; }
 .notice { background: rgba(60,160,90,0.12); border: 1px solid rgba(60,160,90,0.4); border-radius: 8px; padding: 0.5rem 0.9rem; font-size: 0.85rem; margin-bottom: 1rem; }
 .banner { background: rgba(220,80,80,0.12); border: 1px solid rgba(220,80,80,0.4); border-radius: 8px; padding: 0.7rem 0.9rem; font-size: 0.85rem; margin-bottom: 1.25rem; }
+/* Stuck to the top of the window: the action that failed may be far down the list, and a message
+   above the viewport is the same as no message. Opaque, so the rows scrolling under it don't show through. */
+#request-failed { position: sticky; top: 0.5rem; z-index: 5; background-color: Canvas; background-image: linear-gradient(rgba(220,80,80,0.16), rgba(220,80,80,0.16)); }
 .field-error { color: #d65050; font-size: 0.8rem; }
 [aria-invalid="true"] { border-color: #d65050 !important; }
 /* htmx disables the button while its request is in flight (hx-disabled-elt). */
