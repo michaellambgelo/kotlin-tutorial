@@ -20,7 +20,7 @@ Deployed to `node5` of the homelab Pi cluster, reachable at `https://kotlin-tuto
 | `GET /swagger` | Swagger UI; the OpenAPI spec is inferred from the routing tree at compile time by Ktor's `openApi` plugin, then post-processed in `plugins/OpenApi.kt` (which also supplies the `operationId`, tag and summary Ktor leaves empty). Deep linking is on, so `…/swagger?docExpansion=none#/Tour/get_tour_variables` opens that one operation |
 | `GET /metrics` | Prometheus scrape target (Micrometer) |
 | `GET /archive`, `GET /archive/{name}` | Type-safe routing from `@Resource` classes — filters decoded into a constructor, not read from `call.parameters` |
-| `GET /htmx` | The same interaction as the home page's Run buttons, with no hand-written JavaScript |
+| `GET /htmx` | The smallest htmx page: click a control, swap in a fragment, no hand-written JavaScript |
 | `GET /htmx/chapter/{name}` | The HTML fragment `/htmx` swaps in |
 | `GET /stream/now` | The /now digest over Server-Sent Events, fed by a cold `Flow` |
 | `GET /ws/now` | The WebSocket sibling of `/stream/now` |
@@ -73,6 +73,20 @@ Deployed to `node5` of the homelab Pi cluster, reachable at `https://kotlin-tuto
 
 The beginner and intermediate sections track the chapters of the official
 [Kotlin tour](https://kotlinlang.org/docs/kotlin-tour-welcome.html); the rest are extras this service adds on top.
+
+### Home page fragments (`/ui/*`)
+
+The home page is complete without JavaScript: the notes list and health badge are in the HTML, and the notes forms are ordinary forms. htmx (2.0.11, vendored at `/assets/js/`, no CDN) upgrades them to swap a fragment in place. These routes return HTML and are not in the OpenAPI spec.
+
+| Method | Path | htmx request | Plain request |
+|---|---|---|---|
+| GET | `/ui/health` | the header badge, polled every 30 s | same fragment |
+| GET | `/ui/notes[?edit=<id>]` | the notes panel | 302 to `/` (or `/?edit=<id>`) |
+| POST | `/ui/notes` | the panel; 422 + panel with the error if the title is blank | 302 to `/#notes`; 422 + whole page |
+| POST | `/ui/notes/{id}` | same, for an update | same |
+| POST | `/ui/notes/{id}/delete` | the panel | 302 to `/#notes` |
+
+Widget cards fetch their `/widgets/*` fragment when scrolled into view; without JavaScript each shows a link to the widget.
 
 ### CRUD (`/notes`)
 

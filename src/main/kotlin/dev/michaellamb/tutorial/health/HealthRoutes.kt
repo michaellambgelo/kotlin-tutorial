@@ -16,9 +16,12 @@ data class HealthResponse(
     val version: String,
 )
 
+/** Seconds since the JVM started; shared with the home page's badge. */
+internal fun uptimeSeconds(): Long = (System.currentTimeMillis() - startTimeMillis) / 1000
+
 fun Route.healthRoutes() {
     get("/health") {
-        val uptime = (System.currentTimeMillis() - startTimeMillis) / 1000
+        val uptime = uptimeSeconds()
         call.respond(HealthResponse(status = "ok", uptimeSeconds = uptime, version = BuildInfo.version))
     }
 }

@@ -1,17 +1,22 @@
 /*
- * Home page (GET /).
+ * Home page (GET /), and the HTML fragments it refreshes itself with (/ui/...).
  *
  * Pedagogical focus: kotlinx.html DSL composing a whole HTML document — head, body,
- * inline <style>, inline <script> — not just a fragment. The page itself is a directory
- * of every route the service exposes, with a "Run" button per endpoint that calls the
- * live API via fetch() (same origin, no CORS hop). The IDE/Darcula palette nods at the
- * fact that this is a Kotlin teaching service.
+ * inline <style>, inline <script> — and the *same* DSL functions rendering just a piece of it.
+ * `notesPanel()` is called once inside the page and again, alone, by every /ui/notes route:
+ * that reuse is the whole trick behind htmx. The page is complete without JavaScript (the notes
+ * are in the HTML, the forms are real forms); htmx upgrades the same links and forms to swap a
+ * fragment instead of loading a page. See htmx/Fragments.kt.
+ *
+ * The tour cards' "Run" button still calls the live API via fetch(). The IDE/Darcula palette nods
+ * at the fact that this is a Kotlin teaching service.
  *
  * The card data itself lives in catalog/EndpointCatalog.kt, shared with the OpenAPI
  * post-processor so a card's "Docs" link and the spec's operationId are minted together.
  */
 package dev.michaellamb.tutorial.home
 
+import dev.michaellamb.tutorial.BuildInfo
 import dev.michaellamb.tutorial.catalog.EndpointCard
 import dev.michaellamb.tutorial.catalog.WidgetCard
 import dev.michaellamb.tutorial.catalog.healthCard
@@ -19,7 +24,25 @@ import dev.michaellamb.tutorial.catalog.swaggerHref
 import dev.michaellamb.tutorial.catalog.swaggerTagHref
 import dev.michaellamb.tutorial.catalog.tourEndpoints
 import dev.michaellamb.tutorial.catalog.widgetCards
+import dev.michaellamb.tutorial.health.uptimeSeconds
+import dev.michaellamb.tutorial.htmx.htmxScripts
+import dev.michaellamb.tutorial.htmx.isHtmxRequest
+import dev.michaellamb.tutorial.htmx.respondFragment
+import dev.michaellamb.tutorial.notes.CreateNoteRequest
+import dev.michaellamb.tutorial.notes.Note
+import dev.michaellamb.tutorial.notes.NoteRepository
+import dev.michaellamb.tutorial.notes.UpdateNoteRequest
+import io.ktor.htmx.html.hx
 import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.htmx.isHtmx
+import io.ktor.server.request.receiveParameters
+import io.ktor.server.response.respondRedirect
+import io.ktor.server.routing.openapi.hide
+import io.ktor.server.routing.post
+import io.ktor.server.routing.route
+import java.util.UUID
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -61,13 +84,102 @@ import kotlinx.html.title
 import kotlinx.html.ul
 import kotlinx.html.unsafe
 
-fun Route.homeRoutes() {
+/** What the notes panel is showing besides the list: a note being edited, a rejected draft, a message. */
+private data class NotesView(
+    val editing: Note? = null,
+    val draftTitle: String? = null,
+    val draftBody: String? = null,
+    val error: String? = null,
+    val notice: String? = null,
+)
+
+@OptIn(io.ktor.utils.io.ExperimentalKtorApi::class)
+fun Route.homeRoutes(notes: NoteRepository) {
     get("/") {
-        call.respondText(renderHome(), ContentType.Text.Html)
+        // `?edit=<id>` is how a browser without JavaScript opens a note in the form.
+        val editing = call.request.queryParameters["edit"]?.toUuidOrNull()?.let { notes.get(it) }
+        call.respondText(renderHome(notes.list(), NotesView(editing = editing)), ContentType.Text.Html)
+    }
+
+    // The fragments. Form-encoded in, HTML out — the JSON API at /notes is untouched and is still
+    // what Swagger documents. Each mutation answers an htmx request with the re-rendered panel,
+    // and anything else with a redirect back to the page (which renders the same panel).
+    route("/ui") {
+        get("/health") {
+            call.respondFragment { healthBadge() }
+        }
+        get("/notes") {
+            val editing = call.request.queryParameters["edit"]?.toUuidOrNull()?.let { notes.get(it) }
+            if (!call.request.isHtmx) return@get call.respondRedirect(if (editing != null) "/?edit=${editing.id}#notes" else "/#notes")
+            call.respondNotes(notes, NotesView(editing = editing))
+        }
+        post("/notes") {
+            val form = call.receiveParameters()
+            val title = form["title"].orEmpty().trim()
+            val body = form["body"].orEmpty()
+            if (title.isBlank()) {
+                return@post call.respondNotes(
+                    notes,
+                    NotesView(draftTitle = title, draftBody = body, error = "A note needs a title."),
+                )
+            }
+            notes.create(CreateNoteRequest(title, body))
+            call.respondNotesOrRedirect(notes, NotesView(notice = "Created."))
+        }
+        post("/notes/{id}") {
+            val id = call.parameters["id"]?.toUuidOrNull()
+            val form = call.receiveParameters()
+            val title = form["title"].orEmpty().trim()
+            val body = form["body"].orEmpty()
+            val existing = id?.let { notes.get(it) }
+            val view = when {
+                // Deleted in another tab: not an error page, just the current list.
+                existing == null -> NotesView(notice = "That note no longer exists.")
+                title.isBlank() -> return@post call.respondNotes(
+                    notes,
+                    NotesView(editing = existing, draftTitle = title, draftBody = body, error = "A note needs a title."),
+                )
+                else -> {
+                    notes.update(existing.id, UpdateNoteRequest(title, body))
+                    NotesView(notice = "Saved.")
+                }
+            }
+            call.respondNotesOrRedirect(notes, view)
+        }
+        post("/notes/{id}/delete") {
+            val deleted = call.parameters["id"]?.toUuidOrNull()?.let { notes.delete(it) } ?: false
+            call.respondNotesOrRedirect(notes, NotesView(notice = if (deleted) "Deleted." else "That note no longer exists."))
+        }
+    }.hide() // HTML plumbing for this page, not API operations: kept out of the generated spec
+}
+
+private fun String.toUuidOrNull(): UUID? = runCatching { UUID.fromString(this) }.getOrNull()
+
+/** The panel alone for htmx; the whole page around it otherwise (a no-JavaScript form post that failed validation). */
+@OptIn(io.ktor.utils.io.ExperimentalKtorApi::class)
+private suspend fun ApplicationCall.respondNotes(repo: NoteRepository, view: NotesView) {
+    val all = repo.list()
+    // 422: "I understood the form, and it is not acceptable". The page's htmx config swaps a 422
+    // in, so the error appears in the form with what was typed still there.
+    //
+    // Set on the response rather than passed down as a `status` parameter: the openApi compiler
+    // plugin follows handler code into helpers like this one, and (Ktor 3.5.2) crashes the build
+    // with "No mapping for symbol: VALUE_PARAMETER status" when a helper forwards one.
+    if (view.error != null) response.status(HttpStatusCode.UnprocessableEntity)
+    if (isHtmxRequest) {
+        respondFragment { notesPanel(all, view) }
+    } else {
+        respondText(renderHome(all, view), ContentType.Text.Html)
     }
 }
 
-private fun renderHome(): String {
+/** After a successful write: the panel for htmx, and Post/Redirect/Get for a plain form post. */
+@OptIn(io.ktor.utils.io.ExperimentalKtorApi::class)
+private suspend fun ApplicationCall.respondNotesOrRedirect(repo: NoteRepository, view: NotesView) {
+    if (isHtmxRequest) respondNotes(repo, view) else respondRedirect("/#notes")
+}
+
+private fun renderHome(notes: List<Note>, view: NotesView): String {
     val body = createHTML().html {
         lang = "en"
         head {
@@ -76,16 +188,14 @@ private fun renderHome(): String {
             title("kotlin-tutorial — explore the API")
             meta(name = "description", content = "A pedagogical Ktor service. Each route teaches one Kotlin language feature.")
             link(rel = "icon", href = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>K</text></svg>")
+            htmxScripts()
             style { unsafe { +PAGE_CSS } }
         }
         body {
             header("page-header") {
                 div("title-row") {
                     h1 { +"kotlin-tutorial" }
-                    span("health-badge") {
-                        id = "health-badge"
-                        +"checking…"
-                    }
+                    healthBadge()
                 }
                 p("blurb") {
                     +"A pedagogical Ktor service. Each route teaches one Kotlin language feature. "
@@ -113,63 +223,18 @@ private fun renderHome(): String {
                         a(href = swaggerTagHref("Notes"), classes = "docs-link") { +"Docs ↗" }
                     }
                     p("group-blurb") {
-                        +"Exercises all five "
+                        +"A form over the same notes the JSON API at "
                         code { +"/notes" }
-                        +" verbs. Data is persisted to "
+                        +" serves. It posts to "
+                        code { +"/ui/notes" }
+                        +", which answers with HTML: htmx swaps this panel in place, and without "
+                        +"JavaScript the same forms reload the page. Persisted to "
                         code { +"SQLite" }
-                        +" on disk via "
+                        +" via "
                         code { +"Exposed" }
                         +" — it survives restarts."
                     }
-                    div("notes-app") {
-                        div("notes-form") {
-                            h3 {
-                                id = "notes-form-title"
-                                +"Create note"
-                            }
-                            input(type = kotlinx.html.InputType.hidden) { id = "note-edit-id" }
-                            div("field") {
-                                label { htmlFor = "note-title"; +"Title" }
-                                input(type = kotlinx.html.InputType.text) {
-                                    id = "note-title"
-                                    placeholder = "shopping list"
-                                }
-                            }
-                            div("field") {
-                                label { htmlFor = "note-body"; +"Body" }
-                                textArea {
-                                    id = "note-body"
-                                    rows = "3"
-                                    placeholder = "milk, eggs, kotlin"
-                                    attributes["oninput"] = "notesAutosize(this)"
-                                }
-                            }
-                            div("button-row") {
-                                button(type = ButtonType.button, classes = "primary") {
-                                    id = "note-submit"
-                                    attributes["onclick"] = "notesSubmit()"
-                                    +"Create (POST)"
-                                }
-                                button(type = ButtonType.button, classes = "ghost") {
-                                    id = "note-reset"
-                                    attributes["onclick"] = "notesResetForm()"
-                                    +"Cancel"
-                                }
-                            }
-                        }
-                        div("notes-list-wrap") {
-                            div("button-row") {
-                                button(type = ButtonType.button, classes = "ghost") {
-                                    attributes["onclick"] = "notesRefresh()"
-                                    +"Refresh list (GET /notes)"
-                                }
-                            }
-                            ul("notes-list") {
-                                id = "notes-list"
-                                li("empty") { +"(no notes yet — create one)" }
-                            }
-                        }
-                    }
+                    notesPanel(notes, view)
                 }
                 section("group") {
                     id = "widgets"
@@ -244,19 +309,128 @@ private fun kotlinx.html.FlowContent.renderEndpointCard(card: EndpointCard) {
 }
 
 // Widget cards mirror the endpoint card's head, but mount a live HTML fragment instead of a Run
-// button — loadWidgets() in PAGE_JS finds them by .widget-card + data-widget-src.
+// button. The mount starts as a plain link to the widget (what a browser without JavaScript gets);
+// htmx replaces it with the widget itself the first time the card scrolls into view.
+@OptIn(io.ktor.utils.io.ExperimentalKtorApi::class)
 private fun kotlinx.html.FlowContent.renderWidgetCard(card: WidgetCard) {
     div("widget-card") {
-        attributes["data-widget-src"] = card.path
         div("card-head") {
             span("method get") { +"GET" }
             span("path") { +card.path }
         }
         h3("widget-name") { +card.name }
         p("summary") { +card.summary }
-        div("widget-mount") { +"loading…" }
+        div("widget-mount") {
+            attributes.hx {
+                get = card.path
+                trigger = "revealed" // fetched when scrolled to, not all six at page load
+                swap = "innerHTML" // the literal, not HxSwap.innerHtml — see htmx/HtmxDemo.kt
+            }
+            a(href = card.path) { +"open ${card.path} →" }
+        }
         div("button-row") {
             a(href = swaggerHref("GET", card.path), classes = "docs-link") { +"Docs ↗" }
+        }
+    }
+}
+
+/**
+ * The badge in the header. Rendered into the page (so it is right without JavaScript) and then
+ * re-fetched from /ui/health every 30s. /health itself stays JSON: it is the Docker HEALTHCHECK's
+ * contract. If a poll fails htmx leaves the last badge in place — the frozen "up Ns" is the tell.
+ */
+@OptIn(io.ktor.utils.io.ExperimentalKtorApi::class)
+private fun kotlinx.html.FlowContent.healthBadge() {
+    span("health-badge ok") {
+        id = "health-badge"
+        attributes.hx {
+            get = "/ui/health"
+            trigger = "every 30s"
+            swap = "outerHTML"
+        }
+        +"ok · v${BuildInfo.version} · up ${uptimeSeconds()}s"
+    }
+}
+
+/**
+ * The notes form and list. One function, three callers: the page, every /ui/notes response, and
+ * the no-JavaScript error page. Each form is a real form (`action` + `method`) that htmx upgrades
+ * with the *same* URL, so there is one handler per operation and nothing to keep in sync.
+ */
+@OptIn(io.ktor.utils.io.ExperimentalKtorApi::class)
+private fun kotlinx.html.FlowContent.notesPanel(notes: List<Note>, view: NotesView) {
+    val editing = view.editing
+    // Every request from inside the panel replaces the whole panel.
+    fun kotlinx.html.CommonAttributeGroupFacade.swapsPanel() {
+        attributes["hx-target"] = "#notes-app"
+        attributes["hx-swap"] = "outerHTML"
+    }
+    div("notes-app") {
+        id = "notes-app"
+        val action = if (editing != null) "/ui/notes/${editing.id}" else "/ui/notes"
+        form(action = action, method = FormMethod.post, classes = "notes-form") {
+            attributes["hx-post"] = action
+            swapsPanel()
+            h3 { +(if (editing != null) "Edit note · ${editing.id.toString().take(8)}" else "Create note") }
+            view.error?.let { p("form-error") { attributes["role"] = "alert"; +it } }
+            div("field") {
+                label { htmlFor = "note-title"; +"Title" }
+                input(type = kotlinx.html.InputType.text, name = "title") {
+                    id = "note-title"
+                    placeholder = "shopping list"
+                    value = view.draftTitle ?: editing?.title.orEmpty()
+                }
+            }
+            div("field") {
+                label { htmlFor = "note-body"; +"Body" }
+                textArea {
+                    id = "note-body"
+                    name = "body"
+                    rows = "3"
+                    placeholder = "milk, eggs, kotlin"
+                    +(view.draftBody ?: editing?.body.orEmpty())
+                }
+            }
+            div("button-row") {
+                button(type = ButtonType.submit, classes = "primary") { +(if (editing != null) "Save" else "Create") }
+                if (editing != null) {
+                    a(href = "/#notes", classes = "button ghost") {
+                        attributes["hx-get"] = "/ui/notes"
+                        swapsPanel()
+                        +"Cancel"
+                    }
+                }
+            }
+        }
+        div("notes-list-wrap") {
+            div("button-row") {
+                a(href = "/#notes", classes = "button ghost") {
+                    attributes["hx-get"] = "/ui/notes"
+                    swapsPanel()
+                    +"Refresh list"
+                }
+                view.notice?.let { span("notes-notice") { attributes["role"] = "status"; +it } }
+            }
+            ul("notes-list") {
+                id = "notes-list"
+                if (notes.isEmpty()) li("empty") { +"(no notes yet — create one)" }
+                notes.forEach { n ->
+                    li {
+                        span("note-title") { +n.title }
+                        span("note-id") { +n.id.toString().take(8) }
+                        a(href = "/?edit=${n.id}#notes", classes = "button ghost") {
+                            attributes["hx-get"] = "/ui/notes?edit=${n.id}"
+                            swapsPanel()
+                            +"edit"
+                        }
+                        form(action = "/ui/notes/${n.id}/delete", method = FormMethod.post) {
+                            attributes["hx-post"] = "/ui/notes/${n.id}/delete"
+                            swapsPanel()
+                            button(type = ButtonType.submit, classes = "ghost danger") { +"delete" }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -404,6 +578,12 @@ button.ghost { background: transparent; }
 }
 .docs-link:hover { color: var(--accent); border-bottom-color: var(--accent); }
 button.danger { color: var(--delete); border-color: var(--delete); }
+/* A link that sits in a button row: same box as a button, still a link without JavaScript. */
+a.button { font-size: 13px; padding: 6px 14px; border-radius: 4px; border: 1px solid var(--border); color: var(--text); }
+a.button:hover { border-color: var(--accent); color: #fff; text-decoration: none; }
+.notes-list form { margin: 0; }
+.form-error { margin: 0; color: var(--delete); font-size: 13px; }
+.notes-notice { align-self: center; color: var(--get); font-size: 12px; }
 
 pre.result {
   margin: 0;
@@ -535,116 +715,7 @@ async function runEndpoint(btn) {
   }
 }
 
-async function loadHealth() {
-  const badge = document.getElementById('health-badge');
-  try {
-    const res = await fetch('/health');
-    const json = await res.json();
-    badge.textContent = json.status + ' · v' + json.version + ' · up ' + json.uptimeSeconds + 's';
-    badge.classList.add('ok');
-  } catch (err) {
-    badge.textContent = 'down';
-    badge.classList.add('err');
-  }
-}
-
-async function loadWidgets() {
-  document.querySelectorAll('.widget-card').forEach(async card => {
-    const src = card.dataset.widgetSrc;
-    const mount = card.querySelector('.widget-mount');
-    try {
-      const res = await fetch(src);
-      mount.innerHTML = await res.text();
-    } catch (err) {
-      mount.textContent = 'failed to load ' + src + ': ' + err.message;
-    }
-  });
-}
-
-async function notesRefresh() {
-  const list = document.getElementById('notes-list');
-  try {
-    const res = await fetch('/notes');
-    const notes = await res.json();
-    if (!notes.length) {
-      list.innerHTML = '<li class="empty">(no notes yet — create one)</li>';
-      return;
-    }
-    list.innerHTML = '';
-    notes.forEach(n => {
-      const li = document.createElement('li');
-      li.innerHTML =
-        '<span class="note-title"></span> ' +
-        '<span class="note-id"></span> ' +
-        '<button class="ghost" data-act="edit">edit</button> ' +
-        '<button class="ghost danger" data-act="del">delete</button>';
-      li.querySelector('.note-title').textContent = n.title;
-      li.querySelector('.note-id').textContent = n.id.slice(0, 8);
-      li.querySelector('[data-act=edit]').onclick = () => notesStartEdit(n);
-      li.querySelector('[data-act=del]').onclick = () => notesDelete(n.id);
-      list.appendChild(li);
-    });
-  } catch (err) {
-    list.innerHTML = '<li class="empty">failed: ' + err.message + '</li>';
-  }
-}
-
-function notesAutosize(el) {
-  el.style.height = 'auto';
-  el.style.height = el.scrollHeight + 'px';
-}
-
-function notesStartEdit(n) {
-  document.getElementById('notes-form-title').textContent = 'Edit note · ' + n.id.slice(0, 8);
-  document.getElementById('note-edit-id').value = n.id;
-  document.getElementById('note-title').value = n.title;
-  document.getElementById('note-body').value = n.body;
-  notesAutosize(document.getElementById('note-body'));
-  document.getElementById('note-submit').textContent = 'Update (PUT)';
-}
-
-function notesResetForm() {
-  document.getElementById('notes-form-title').textContent = 'Create note';
-  document.getElementById('note-edit-id').value = '';
-  document.getElementById('note-title').value = '';
-  document.getElementById('note-body').value = '';
-  document.getElementById('note-body').style.height = '';
-  document.getElementById('note-submit').textContent = 'Create (POST)';
-}
-
-async function notesSubmit() {
-  const id = document.getElementById('note-edit-id').value;
-  const title = document.getElementById('note-title').value;
-  const body = document.getElementById('note-body').value;
-  const init = {
-    method: id ? 'PUT' : 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title, body }),
-  };
-  const path = id ? '/notes/' + id : '/notes';
-  const res = await fetch(path, init);
-  if (!res.ok) {
-    alert((id ? 'Update' : 'Create') + ' failed: ' + res.status);
-    return;
-  }
-  notesResetForm();
-  notesRefresh();
-}
-
-async function notesDelete(id) {
-  if (!confirm('Delete note ' + id.slice(0, 8) + '?')) return;
-  const res = await fetch('/notes/' + id, { method: 'DELETE' });
-  if (!res.ok && res.status !== 204) {
-    alert('Delete failed: ' + res.status);
-    return;
-  }
-  notesRefresh();
-}
-
 document.addEventListener('DOMContentLoaded', () => {
   highlightAll();
-  loadHealth();
-  loadWidgets();
-  notesRefresh();
 });
 """.trimIndent()

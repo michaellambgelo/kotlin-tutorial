@@ -1,0 +1,58 @@
+/*
+ * The two things every htmx-driven page here shares: how the library is loaded, and how a handler
+ * answers with a piece of a page instead of a document.
+ *
+ * Pedagogical focus: htmx as *progressive enhancement*. Nothing in this file is needed for a page
+ * to work — every link and form these pages render does its job with JavaScript off. htmx is the
+ * layer that turns "follow the link, load a whole page" into "fetch a fragment, swap it in".
+ *
+ * Kotlin note: both helpers are extension functions on a receiver they do not own (`HEAD`,
+ * `ApplicationCall`) — see /tour/extensions.
+ */
+package dev.michaellamb.tutorial.htmx
+
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import io.ktor.server.response.respondText
+import kotlinx.html.FlowContent
+import kotlinx.html.HEAD
+import kotlinx.html.div
+import kotlinx.html.meta
+import kotlinx.html.script
+import kotlinx.html.stream.createHTML
+
+/** Vendored and pinned: served from this service (`/assets`), so no page depends on a CDN. */
+const val HTMX_SCRIPT = "/assets/js/htmx-2.0.11.min.js"
+
+/**
+ * htmx's `responseHandling` list decides what happens per status code; the first match wins, and
+ * setting it replaces the default list. This is the default plus one line: a 422 is swapped in like
+ * a success, which is how a form shows its validation error in place. Every other 4xx/5xx still
+ * leaves the page as it was.
+ */
+private const val HTMX_CONFIG =
+    """{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},""" +
+        """{"code":"422","swap":true},{"code":"[45]..","swap":false,"error":true}]}"""
+
+fun HEAD.htmxScripts() {
+    script(src = HTMX_SCRIPT) { defer = true }
+    meta(name = "htmx-config", content = HTMX_CONFIG)
+}
+
+/**
+ * Did htmx make this request? Ktor's own `request.isHtmx` (ktor-server-htmx) reads the same header
+ * but is defined on `RoutingRequest`, so it is only reachable inside a route handler; this one works
+ * from a helper that has just an `ApplicationCall`.
+ */
+val ApplicationCall.isHtmxRequest: Boolean get() = request.headers["HX-Request"] == "true"
+
+/** A bare fragment, not a document: htmx splices it into the page, so anything more would be discarded. */
+fun htmlFragment(block: FlowContent.() -> Unit): String =
+    createHTML(prettyPrint = false).div { block() }.removeSurrounding("<div>", "</div>")
+
+/** [status] null leaves whatever the handler already set on the response (200 if nothing). */
+suspend fun ApplicationCall.respondFragment(
+    status: HttpStatusCode? = null,
+    block: FlowContent.() -> Unit,
+) = respondText(htmlFragment(block), ContentType.Text.Html, status)

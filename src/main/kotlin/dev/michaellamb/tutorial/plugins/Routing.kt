@@ -70,6 +70,7 @@ import io.ktor.client.HttpClient
 import io.ktor.http.ContentType
 import io.ktor.openapi.OpenApiInfo
 import io.ktor.server.application.Application
+import io.ktor.server.http.content.staticResources
 import io.ktor.server.plugins.di.dependencies
 import io.ktor.server.plugins.swagger.swaggerUI
 import io.ktor.server.routing.openapi.OpenApiDocSource
@@ -110,7 +111,11 @@ fun Application.configureRouting(
             }.hide()
         }
 
-        homeRoutes()
+        // Vendored browser assets (htmx) from src/main/resources/static. Hidden from the spec:
+        // it is a file server, not an API operation.
+        staticResources("/assets", "static").hide()
+
+        homeRoutes(noteRepository)
         healthRoutes()
         signageRoutes(sources)
 

@@ -516,6 +516,7 @@ internal val widgetCards: List<WidgetCard> = listOf(
     WidgetCard("/widgets/steam", "Steam", "Recently played games via Steam Web API — graceful fallback if STEAM_API_KEY unset."),
     WidgetCard("/widgets/cluster", "Cluster", "Homelab status via Uptime Kuma — parallel async fetches with structured concurrency."),
     WidgetCard("/widgets/github", "GitHub", "Recent commits (last 24h) via the GitHub search API — java.time rolling window + groupBy repo."),
+    WidgetCard("/widgets/projects", "Projects", "The curated Projects list for the blog's /about page, read from the local SQLite store."),
     WidgetCard("/widgets/recently-updated", "Recently updated", "Hand-curated blurbs from a KV-backed Cloudflare Worker behind Cloudflare Access — an `object` client issuing authenticated GET/POST/DELETE."),
 )
 
@@ -549,7 +550,6 @@ private val uncardedSummaries: Map<Pair<String, String>, String> = mapOf(
     ("GET" to "/stream/now") to "Server-Sent Events: the /now digest as a cold Flow, deduplicated and pushed on change.",
     ("GET" to "/ws/now") to "WebSocket sibling of /stream/now — same Flow, duplex transport.",
     ("GET" to "/widgets/now.json") to "Every /now section as one JSON document, fetched concurrently and degraded per-section.",
-    ("GET" to "/widgets/projects") to "The curated Projects list for the blog's /about page, read from the local SQLite store.",
     ("GET" to "/notes") to "List every persisted note, newest first.",
     ("POST" to "/notes") to "Create a note. Persisted to SQLite via Exposed — it survives restarts.",
     ("GET" to "/notes/{id}") to "Fetch one note by id.",

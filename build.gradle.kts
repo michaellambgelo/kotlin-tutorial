@@ -93,6 +93,7 @@ dependencies {
     // CVE-2026-54428. This single pin is enough — httpclient5 5.6.4 pulls httpcore5 and
     // httpcore5-h2 5.4.3 with it, so pinning those two separately was verified redundant.
     // Stays inside the 5.x line; drop once Ktor's BOM catches up.
+    testImplementation("org.jsoup:jsoup:1.24.1") // parse rendered pages and htmx fragments in route tests
     testImplementation("org.apache.httpcomponents.client5:httpclient5:5.6.4")
 
     testImplementation("io.ktor:ktor-server-test-host")

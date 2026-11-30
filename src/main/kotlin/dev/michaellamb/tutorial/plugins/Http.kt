@@ -35,6 +35,7 @@ import io.ktor.server.plugins.conditionalheaders.ConditionalHeaders
 private const val WIDGET_MAX_AGE_SECONDS = 60
 private const val DEGRADED_MAX_AGE_SECONDS = 15
 private const val STATIC_MAX_AGE_SECONDS = 600
+private const val ASSET_MAX_AGE_SECONDS = 86_400
 
 fun Application.configureHttp(adminHost: String? = adminHostFromEnv()) {
     install(ConditionalHeaders)
@@ -47,6 +48,12 @@ fun Application.configureHttp(adminHost: String? = adminHostFromEnv()) {
                 // host that's every path; on the public host only the /admin* redirects (its /notes is the API).
                 path.startsWith("/admin") || call.request.host().equals(adminHost, ignoreCase = true) ->
                     CachingOptions(CacheControl.NoStore(null))
+                // The home page's own fragments (notes panel, health badge) change with every
+                // write and every second; nothing should hold on to one.
+                path.startsWith("/ui/") -> CachingOptions(CacheControl.NoStore(null))
+                // Vendored scripts carry their version in the file name, so a new version is a new URL.
+                path.startsWith("/assets/") ->
+                    CachingOptions(CacheControl.MaxAge(ASSET_MAX_AGE_SECONDS, visibility = CacheControl.Visibility.Public))
                 // Matches the widgets' own 60s data TTL (WidgetSources) — the blog embeds these on every page view.
                 // An "unavailable" fragment gets a much shorter life, or the edge would keep serving
                 // it for a minute after the upstream is back.

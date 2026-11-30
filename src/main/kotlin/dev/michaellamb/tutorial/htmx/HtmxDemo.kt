@@ -1,11 +1,10 @@
 /*
  * A self-contained htmx demo at GET /htmx.
  *
- * Why this is a separate page rather than a rewrite of the home page: the home page's `Run ▶`
- * buttons already work, via hand-written fetch() in HomeRoutes.PAGE_JS. Replacing working,
- * readable JS with a second paradigm would trade a real thing for a demonstration. So this page
- * shows the same idea — click a control, replace part of the DOM — with the JS deleted, and leaves
- * the comparison to the reader.
+ * The smallest possible htmx page: click a control, replace part of the DOM, no hand-written
+ * JavaScript. The home page now uses the same idea for real work (its notes form, widget cards and
+ * health badge — home/HomeRoutes.kt); its `Run ▶` buttons still use fetch(), so the two approaches
+ * can be read side by side. htmx itself is vendored and loaded by htmx/Fragments.kt.
  *
  * Pedagogical focus: **typed attributes over stringly-typed ones, again**. Ktor's htmx integration
  * gives kotlinx.html an `hx { }` block whose properties are `var`s backed by property delegates
@@ -25,9 +24,7 @@ import io.ktor.http.ContentType
 import io.ktor.server.htmx.isHtmx
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
-import io.ktor.server.routing.RoutingContext
 import io.ktor.server.routing.get
-import kotlinx.html.FlowContent
 import kotlinx.html.a
 import kotlinx.html.body
 import kotlinx.html.button
@@ -60,7 +57,7 @@ fun Route.htmxRoutes() {
     get("/htmx/chapter/{name}") {
         val name = call.parameters["name"].orEmpty()
         val routes = tourChapters[name].orEmpty()
-        respondFragment {
+        call.respondFragment {
             div("fragment") {
                 h2 { +"$name — ${routes.size} routes" }
                 // Proves the header round-trip: this is only "true" when htmx made the request.
@@ -75,13 +72,6 @@ fun Route.htmxRoutes() {
     }
 }
 
-private suspend fun RoutingContext.respondFragment(block: FlowContent.() -> Unit) {
-    call.respondText(
-        createHTML().div { block() },
-        ContentType.Text.Html,
-    )
-}
-
 @OptIn(io.ktor.utils.io.ExperimentalKtorApi::class)
 private fun renderHtmxPage(): String {
     val body = createHTML().html {
@@ -90,7 +80,7 @@ private fun renderHtmxPage(): String {
             meta(charset = "utf-8")
             meta(name = "viewport", content = "width=device-width, initial-scale=1")
             title("kotlin-tutorial — htmx")
-            script(src = "https://unpkg.com/htmx.org@2.0.4") {}
+            htmxScripts() // vendored, see htmx/Fragments.kt
             style { unsafe { +CSS } }
         }
         body {
@@ -191,7 +181,8 @@ ul { margin:0; padding-left:18px; }
  *   hx-swap="outerHtml"  -> the target element SURVIVES, contents replaced
  *
  * Measured in-browser against htmx 2.0.4 on 2026-09-18: the second case fell back to innerHTML, so
- * htmx matches swap styles case-sensitively and "innerHtml" is genuinely unrecognised.
+ * htmx matches swap styles case-sensitively and "innerHtml" is genuinely unrecognised. (The pages
+ * now load the vendored 2.0.11; the measurement has not been repeated against it.)
  *
  * Present since Ktor 3.5.0 and still on Ktor's main branch after 3.6.0 (this service runs 3.5.2).
  * Harmless today because the fallback coincides with the intent; it breaks if htmx ever changes its
