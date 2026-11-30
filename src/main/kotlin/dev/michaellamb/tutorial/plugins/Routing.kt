@@ -56,7 +56,9 @@ import dev.michaellamb.tutorial.tour.sequenceRoutes
 import dev.michaellamb.tutorial.tour.smartCastRoutes
 import dev.michaellamb.tutorial.tour.valueClassRoutes
 import dev.michaellamb.tutorial.tour.variableRoutes
+import dev.michaellamb.tutorial.widgets.IntegrationConfig
 import dev.michaellamb.tutorial.widgets.WidgetCache
+import dev.michaellamb.tutorial.widgets.WidgetSources
 import dev.michaellamb.tutorial.widgets.clusterWidget
 import dev.michaellamb.tutorial.widgets.githubWidget
 import dev.michaellamb.tutorial.widgets.letterboxdWidget
@@ -88,6 +90,9 @@ fun Application.configureRouting(
     val projectRepository: ProjectRepository by dependencies
     val widgetClient: HttpClient by dependencies
     val widgetCache: WidgetCache by dependencies
+    val integrations: IntegrationConfig by dependencies
+    // Client + cache + settings travel together: every reader of upstream data goes through this.
+    val sources = WidgetSources(widgetClient, widgetCache, integrations)
 
     routing {
         // The admin portal on its own hostname (ADMIN_HOST): hub at /, the two forms at /notes and
@@ -99,7 +104,7 @@ fun Application.configureRouting(
                 behindAccess(access) {
                     adminHubRoutes(widgetClient)
                     adminNavRoutes()
-                    adminRoutes(widgetClient, AdminPaths.PORTAL)
+                    adminRoutes(widgetClient, AdminPaths.PORTAL, onEntriesChanged = sources::updatesChanged, integrations = integrations)
                     projectsAdminRoutes(projectRepository, AdminPaths.PORTAL)
                 }
             }.hide()
@@ -107,7 +112,7 @@ fun Application.configureRouting(
 
         homeRoutes()
         healthRoutes()
-        signageRoutes(widgetClient)
+        signageRoutes(sources)
 
         // Prometheus scrape target. MicrometerMetrics (plugins/Monitoring.kt) records the timings;
         // this is the only place that renders them.
@@ -122,7 +127,7 @@ fun Application.configureRouting(
         htmxRoutes()
 
         // Live digest over SSE and WebSockets, fed by a cold Flow — see stream/DigestStream.kt.
-        digestStreamRoutes(widgetClient)
+        digestStreamRoutes(sources)
 
         // Ordered to follow the official Kotlin tour (kotlinlang.org/docs/kotlin-tour-welcome.html):
         // the beginner chapters first, then the intermediate ones, then the extras this service
@@ -172,12 +177,12 @@ fun Application.configureRouting(
         }
 
         route("/widgets") {
-            letterboxdWidget(widgetClient, widgetCache)
-            steamWidget(widgetClient, widgetCache)
-            clusterWidget(widgetClient, widgetCache)
-            githubWidget(widgetClient, widgetCache)
-            recentlyUpdatedWidget(widgetClient, widgetCache)
-            nowDigest(widgetClient, widgetCache)
+            letterboxdWidget(sources)
+            steamWidget(sources)
+            clusterWidget(sources)
+            githubWidget(sources)
+            recentlyUpdatedWidget(sources)
+            nowDigest(sources)
             projectsWidget(projectRepository, widgetCache)
         }
 

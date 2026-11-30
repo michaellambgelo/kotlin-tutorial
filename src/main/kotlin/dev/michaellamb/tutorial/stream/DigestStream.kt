@@ -23,7 +23,7 @@ import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule
 import dev.michaellamb.tutorial.widgets.NowDigest
 import dev.michaellamb.tutorial.widgets.buildDigest
-import io.ktor.client.HttpClient
+import dev.michaellamb.tutorial.widgets.WidgetSources
 import io.ktor.server.routing.Route
 import io.ktor.server.sse.sse
 import io.ktor.server.websocket.webSocket
@@ -38,31 +38,33 @@ import kotlin.time.Duration.Companion.seconds
 private val json: ObjectMapper = ObjectMapper().registerModule(JavaTimeModule())
 
 /**
- * How often the digest is rebuilt. The same period as WidgetCache's TTL, but [buildDigest] does not
- * go through that cache: every tick, for every connected client, fans out to the upstreams.
+ * How often each client's digest is rebuilt. The same period as the widgets' cache TTL, and
+ * [buildDigest] reads through that cache — so however many clients are connected, each upstream is
+ * fetched at most once a minute. The flow is still cold (one loop per client); what they share is
+ * the data underneath it.
  */
 private val POLL_INTERVAL = 60.seconds
 
 /**
  * A cold stream of digests: one immediately, then one per [POLL_INTERVAL].
  *
- * A function rather than a `val` only because the recipe closes over the [client]. A cold flow is a
+ * A function rather than a `val` only because the recipe closes over [sources]. A cold flow is a
  * *recipe*, so one returned value could still be collected safely by any number of clients.
  */
-internal fun digestFlow(client: HttpClient): Flow<NowDigest> = flow {
+internal fun digestFlow(sources: WidgetSources): Flow<NowDigest> = flow {
     while (true) {
-        emit(buildDigest(client))
+        emit(buildDigest(sources))
         delay(POLL_INTERVAL) // cancellable: a disconnect unwinds the loop here
     }
 }
 
 /** The same stream, rendered to JSON and deduplicated. Shared by both transports below. */
-private fun digestJsonFlow(client: HttpClient): Flow<String> =
-    digestFlow(client)
+private fun digestJsonFlow(sources: WidgetSources): Flow<String> =
+    digestFlow(sources)
         .map { json.writeValueAsString(it) }
         .distinctUntilChanged() // don't wake a client when nothing actually changed
 
-fun Route.digestStreamRoutes(client: HttpClient) {
+fun Route.digestStreamRoutes(sources: WidgetSources) {
     /*
      * SSE: one-way, server -> client, over a plain HTTP response that stays open. Reconnection is
      * the browser's job (EventSource retries automatically), which makes it the natural fit for a
@@ -71,7 +73,7 @@ fun Route.digestStreamRoutes(client: HttpClient) {
      * consumes this stream.
      */
     sse("/stream/now") {
-        digestJsonFlow(client).collect { payload ->
+        digestJsonFlow(sources).collect { payload ->
             send(data = payload, event = "digest")
         }
     }
@@ -82,7 +84,7 @@ fun Route.digestStreamRoutes(client: HttpClient) {
      * and strictly more work: no automatic reconnect, and a protocol upgrade some proxies mishandle.
      */
     webSocket("/ws/now") {
-        digestJsonFlow(client).collect { payload ->
+        digestJsonFlow(sources).collect { payload ->
             send(Frame.Text(payload))
         }
     }

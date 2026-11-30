@@ -9,9 +9,6 @@ package dev.michaellamb.tutorial.widgets
 
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
-import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
-import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
 import kotlinx.html.a
@@ -22,13 +19,9 @@ import kotlinx.html.stream.createHTML
 import kotlinx.html.style
 import kotlinx.html.unsafe
 import org.w3c.dom.Element
-import java.time.Duration
 import javax.xml.parsers.DocumentBuilderFactory
 
-private val letterboxdUsername: String = System.getenv("LETTERBOXD_USERNAME")?.takeIf { it.isNotBlank() } ?: "michaellamb"
-private val feedUrl = "https://letterboxd.com/$letterboxdUsername/rss/"
-private const val CACHE_KEY = "letterboxd"
-private val TTL: Duration = Duration.ofSeconds(60)
+internal val FILMS = CacheKey<List<Film>>("films")
 private val POSTER_REGEX = Regex("""<img[^>]+src="([^"]+)"""")
 
 data class Film(
@@ -40,20 +33,17 @@ data class Film(
     val posterUrl: String?,
 )
 
-fun Route.letterboxdWidget(client: HttpClient, cache: WidgetCache) {
+fun Route.letterboxdWidget(sources: WidgetSources) {
     get("/letterboxd") {
-        val html = cache.getOrCompute(CACHE_KEY, TTL) {
-            renderLetterboxd(fetchFilms(client))
-        }
-        call.respondText(html, ContentType.Text.Html)
+        call.respondWidget(sources.films()?.let(::renderLetterboxd), "letterboxd-widget", "Recent films are unavailable right now.")
     }
 }
 
 /** Fetches the public RSS feed and parses the most recent watches. Shared by the HTML widget and the /now digest. */
-internal suspend fun fetchFilms(client: HttpClient): List<Film> {
-    val rss = client.get(feedUrl).bodyAsText()
-    return parseLetterboxd(rss)
+internal suspend fun fetchFilms(client: HttpClient, config: IntegrationConfig): List<Film> = upstream("letterboxd", Budgets.LETTERBOXD) {
+    parseLetterboxd(client.get("https://letterboxd.com/${config.letterboxdUsername}/rss/").bodyOrFail("letterboxd"))
 }
+
 
 private fun parseLetterboxd(rss: String): List<Film> {
     val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder()

@@ -24,7 +24,9 @@ import dev.michaellamb.tutorial.notes.NoteRepository
 import dev.michaellamb.tutorial.notes.NotesDatabase
 import dev.michaellamb.tutorial.projects.ProjectRepository
 import dev.michaellamb.tutorial.projects.ProjectsDatabase
+import dev.michaellamb.tutorial.widgets.IntegrationConfig
 import dev.michaellamb.tutorial.widgets.WidgetCache
+import dev.michaellamb.tutorial.widgets.widgetClientDefaults
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.server.application.Application
@@ -38,8 +40,11 @@ fun Application.configureDependencies() {
             ProjectRepository(ProjectsDatabase.connect()).apply { seedDefaults() }
         }
         // One shared client for every outbound widget fetch; creating one per call would leak
-        // connection pools.
-        provide<HttpClient> { HttpClient(CIO) }
+        // connection pools. Timeouts and the one GET-only retry are in widgets/Upstream.kt.
+        provide<HttpClient> { HttpClient(CIO) { widgetClientDefaults() } }
         provide<WidgetCache> { WidgetCache() }
+        // Read from the environment once, here. A test registers its own before calling module();
+        // under the test engine the first registration wins (Ktor's IgnoreConflicts policy).
+        provide<IntegrationConfig> { IntegrationConfig.fromEnv() }
     }
 }

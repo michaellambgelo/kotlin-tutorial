@@ -88,7 +88,7 @@ Persisted to SQLite-on-disk via Exposed, so data survives restarts and redeploys
 
 ### Widgets (`/widgets/*`)
 
-Server-rendered HTML fragments consumed by the blog's `/now.html`, `/cluster.html` and `/about.html`, plus one JSON digest. Each demonstrates one Kotlin feature; all sit behind a 60s in-memory TTL cache.
+Server-rendered HTML fragments consumed by the blog's `/now.html`, `/cluster.html` and `/about.html`, plus one JSON digest. Each demonstrates one Kotlin feature. Upstream data is cached in memory for 60s, per upstream, and shared by the widgets, the digest, `/signage` and the live streams.
 
 | Endpoint | Renders | Kotlin idea |
 |---|---|---|
@@ -100,7 +100,9 @@ Server-rendered HTML fragments consumed by the blog's `/now.html`, `/cluster.htm
 | `GET /widgets/projects` | curated Projects list for the blog's `/about` page, with optional status badges | data from this service's own SQLite store (suspended Exposed transaction) |
 | `GET /widgets/now.json` | JSON digest of every /now section (Recently updated, Letterboxd, Steam, GitHub); consumed by homelab-bot's `/now` command | structured concurrency (`coroutineScope { async }`), per-section fallback to empty |
 
-Unconfigured widgets degrade to a non-fatal "not configured" / "unavailable" fragment, so the rest of the app keeps working.
+Unconfigured widgets answer with a "not configured" fragment, so the rest of the app keeps working.
+
+When an upstream is slow or failing, a widget serves its last good copy for up to an hour, then a short "unavailable right now" fragment (HTTP 200, cached for 15s instead of 60s). Every outbound call has a time budget (2–4s), a GET is retried once on a 5xx or connection error, and a POST or DELETE is never retried. A failure is remembered for 15s so requests during an outage are answered at once. See `widgets/Upstream.kt` and `widgets/WidgetCache.kt`.
 
 ### Admin (`admin.michaellamb.dev`)
 

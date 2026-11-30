@@ -6,8 +6,8 @@
  * Pedagogical focus: a widget whose data source is this service's OWN SQLite store
  * (ProjectRepository) rather than an upstream HTTP API — so the read path is a
  * suspended Exposed transaction, and the same records are maintained from the
- * Cloudflare-Access-gated admin form (see admin/ProjectsAdminRoutes.kt). The 60s
- * WidgetCache still applies, so an admin edit shows up within a minute.
+ * Cloudflare-Access-gated admin form (see admin/ProjectsAdminRoutes.kt). The rendered
+ * fragment is still cached for 60s, so an admin edit shows up within a minute.
  */
 package dev.michaellamb.tutorial.widgets
 
@@ -26,7 +26,7 @@ import kotlinx.html.style
 import kotlinx.html.unsafe
 import java.time.Duration
 
-private const val CACHE_KEY = "projects"
+private val PROJECTS_HTML = CacheKey<String>("projects-html")
 private val TTL: Duration = Duration.ofSeconds(60)
 
 // Base for the Uptime Kuma status badges, same env the cluster/status widgets read.
@@ -35,7 +35,7 @@ private val STATUS_BASE: String =
 
 fun Route.projectsWidget(repo: ProjectRepository, cache: WidgetCache) {
     get("/projects") {
-        val html = cache.getOrCompute(CACHE_KEY, TTL) {
+        val html = cache.get(PROJECTS_HTML, TTL) {
             runCatching { renderProjects(repo.listVisible()) }.getOrElse { unavailableProjectsFragment() }
         }
         call.respondText(html, ContentType.Text.Html)

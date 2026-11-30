@@ -1,9 +1,9 @@
 /*
  * HTTP-level caching and compression.
  *
- * Pedagogical focus: the same idea at two layers. `widgets/WidgetCache` memoises a rendered fragment
- * for 60s *inside* the process (saving work); CachingHeaders tells the browser it may skip the
- * request altogether for that same 60s (saving the round trip).
+ * Pedagogical focus: the same idea at two layers. `widgets/WidgetCache` keeps each upstream's data
+ * for 60s *inside* the process (saving the outbound call); CachingHeaders tells the browser it may
+ * skip the request altogether for that same 60s (saving the round trip).
  *
  * ConditionalHeaders is the third layer and the one with a caveat worth knowing: it turns a request
  * into a 304 when the response *already carries* an ETag or Last-Modified — which Ktor supplies for
@@ -23,6 +23,7 @@ import io.ktor.http.content.CachingOptions
 import io.ktor.server.application.Application
 import io.ktor.server.application.install
 import dev.michaellamb.tutorial.admin.adminHostFromEnv
+import dev.michaellamb.tutorial.widgets.DegradedResponse
 import io.ktor.server.plugins.cachingheaders.CachingHeaders
 import io.ktor.server.request.host
 import io.ktor.server.plugins.compression.Compression
@@ -32,6 +33,7 @@ import io.ktor.server.plugins.compression.minimumSize
 import io.ktor.server.plugins.conditionalheaders.ConditionalHeaders
 
 private const val WIDGET_MAX_AGE_SECONDS = 60
+private const val DEGRADED_MAX_AGE_SECONDS = 15
 private const val STATIC_MAX_AGE_SECONDS = 600
 
 fun Application.configureHttp(adminHost: String? = adminHostFromEnv()) {
@@ -45,7 +47,11 @@ fun Application.configureHttp(adminHost: String? = adminHostFromEnv()) {
                 // host that's every path; on the public host only the /admin* redirects (its /notes is the API).
                 path.startsWith("/admin") || call.request.host().equals(adminHost, ignoreCase = true) ->
                     CachingOptions(CacheControl.NoStore(null))
-                // Matches WidgetCache's own 60s TTL — the blog embeds these on every page view.
+                // Matches the widgets' own 60s data TTL (WidgetSources) — the blog embeds these on every page view.
+                // An "unavailable" fragment gets a much shorter life, or the edge would keep serving
+                // it for a minute after the upstream is back.
+                path.startsWith("/widgets/") && call.attributes.contains(DegradedResponse) ->
+                    CachingOptions(CacheControl.MaxAge(DEGRADED_MAX_AGE_SECONDS, visibility = CacheControl.Visibility.Public))
                 path.startsWith("/widgets/") ->
                     CachingOptions(CacheControl.MaxAge(WIDGET_MAX_AGE_SECONDS, visibility = CacheControl.Visibility.Public))
                 outgoing.contentType?.withoutParameters() == ContentType.Text.CSS ->
