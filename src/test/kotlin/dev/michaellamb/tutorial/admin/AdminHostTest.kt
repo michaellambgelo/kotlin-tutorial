@@ -12,6 +12,11 @@ import dev.michaellamb.tutorial.plugins.configureRouting
 import dev.michaellamb.tutorial.plugins.configureSerialization
 import dev.michaellamb.tutorial.plugins.configureStatusPages
 import dev.michaellamb.tutorial.plugins.configureStreaming
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.headersOf
+import io.ktor.server.plugins.di.dependencies
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.forms.submitForm
 import io.ktor.client.request.get
@@ -44,8 +49,8 @@ import kotlin.test.assertTrue
 
 /**
  * The admin portal on its own hostname: host-scoped routing, the mount-relative forms, and the
- * Access token check. None of these hit the network — GET /notes on the admin host would call the
- * live now-store, so precedence is proven through the Access gate and a no-op POST instead.
+ * Access token check. None of these hit the network: the upstream client is a MockEngine that
+ * answers every call with an empty list.
  */
 class AdminHostTest {
 
@@ -87,6 +92,12 @@ class AdminHostTest {
         val a = if (withAccess) access else null
         // Application.module()'s install list, with the admin host and Access check pinned.
         application {
+            // No test here may reach a real upstream: the notes form re-reads the store's list.
+            dependencies {
+                provide<HttpClient> {
+                    HttpClient(MockEngine { respond("[]", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json")) })
+                }
+            }
             configureDependencies()
             configureStatusPages()
             configureSerialization()
@@ -192,11 +203,12 @@ class AdminHostTest {
         assertEquals(HttpStatusCode.Found, created.status)
         assertEquals("/projects", created.headers[HttpHeaders.Location])
 
-        // A blank note skips the now-store call entirely, so this exercises the redirect offline.
+        // A blank note is refused by the form itself: the page comes back, nothing is published.
         val note = client.submitForm("/notes/entries", parameters { append("body", " ") }) {
             on(ADMIN); header(HttpHeaders.Origin, "http://$ADMIN")
         }
-        assertEquals("/notes", note.headers[HttpHeaders.Location])
+        assertEquals(HttpStatusCode.UnprocessableEntity, note.status)
+        assertTrue("action=\"/notes/entries\"" in note.bodyAsText())
     }
 
     @Test
@@ -208,7 +220,8 @@ class AdminHostTest {
         val note = client.submitForm("/notes/entries", parameters { append("body", " ") }) {
             on(ADMIN); header(HttpHeaders.Origin, "https://$ADMIN")
         }
-        assertEquals(HttpStatusCode.Found, note.status)
+        // Reached the handler (which refuses a blank note) rather than being stopped with a 403.
+        assertEquals(HttpStatusCode.UnprocessableEntity, note.status)
         val project = client.submitForm("/projects", parameters { append("name", "T"); append("url", "https://t.test") }) {
             on(ADMIN); header(HttpHeaders.Origin, "https://$ADMIN")
         }

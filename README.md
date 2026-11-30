@@ -126,14 +126,28 @@ Publish/delete entries for the "Recently updated" feed (`/notes`) and curate the
 
 | Method | Path (admin host) | |
 |---|---|---|
-| GET | `/notes` | form listing current entries |
+| GET | `/notes` | form listing current entries; `?notice=published\|deleted` shows a fixed confirmation |
 | POST | `/notes/entries` | publish — form fields `body`, `url?`, `expiry` (`today`/`day`/`week`) |
 | POST | `/notes/entries/{id}/delete` | delete an entry |
-| GET | `/projects` | form listing every project (archived included); `?edit=<id>` pre-fills the form |
+| GET | `/projects` | form listing every project (archived included); `?edit=<id>` shows that row as a form in place |
 | POST | `/projects` | create a project |
 | POST | `/projects/{id}/update` | edit a project |
 | POST | `/projects/{id}/delete` | delete a project |
 | POST | `/projects/{id}/move` | reorder — form field `dir` (`up`/`down`) |
+
+Both pages are plain forms that htmx updates in place. htmx posts to the **same URLs** as the forms, and each handler answers by who asked:
+
+| | htmx (`HX-Request`) | plain form (no JavaScript) |
+|---|---|---|
+| publish a note | the form + list; cleared form and "Published." | 302 to `/notes?notice=published` |
+| delete a note | the list only (a half-written note stays) | 302 to `/notes?notice=deleted` |
+| add a project | the form + list; cleared form | 302 to `/projects` |
+| edit / cancel / save / ▲▼ / delete a project | the list only | the page, or 302 to `/projects` |
+| anything refused | **422** + the same part, typed values kept, each problem named | **422** + the whole page, same |
+
+A second click while a write is in flight is dropped and the button is disabled, so one click is one write. If a request gets no usable answer (an expired Access sign-in looks like this to a background request), the page shows a message and leaves what was typed in place.
+
+To run the admin locally without touching the real store: set `ADMIN_HOST=admin.localhost:8080` and point `NOW_STORE_URL` at a stand-in; leave `HOMELAB_BOT_NOTE_HOOK_URL` unset so nothing posts to Discord.
 
 The old `kotlin-tutorial.michaellamb.dev/admin` and `/admin/projects` answer **301** to `/notes` and `/projects` on the admin host (query string kept); every other `/admin` request is a 404.
 

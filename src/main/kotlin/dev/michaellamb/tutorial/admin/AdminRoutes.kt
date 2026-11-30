@@ -11,7 +11,13 @@
  * which presents the Access service-token headers — the browser never holds a
  * credential.
  *
- * Plain same-origin HTML form POSTs: no JS, no JSON, no CORS preflight.
+ * Plain same-origin HTML form POSTs, upgraded in place by htmx (see AdminForms.kt): publishing
+ * replaces the form and the list, deleting replaces only the list. With JavaScript off the same
+ * forms post and the same handlers answer with a redirect or the page.
+ *
+ * Pedagogical focus: say what happened, and keep what was typed. A refused publish comes back as
+ * 422 with the draft still in the form; a confirmed one says "Published." even if re-reading the
+ * list then fails — otherwise the natural reaction is to publish it again.
  */
 package dev.michaellamb.tutorial.admin
 
@@ -20,10 +26,14 @@ import dev.michaellamb.tutorial.widgets.NowStore
 import dev.michaellamb.tutorial.widgets.IntegrationConfig
 import dev.michaellamb.tutorial.widgets.UpstreamException
 import io.ktor.client.HttpClient
-import io.ktor.http.ContentType
+import dev.michaellamb.tutorial.htmx.htmlFragment
+import dev.michaellamb.tutorial.htmx.isHtmxRequest
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.application.ApplicationCall
+import kotlinx.html.FlowContent
+import kotlinx.html.id
 import io.ktor.server.request.receiveParameters
 import io.ktor.server.response.respondRedirect
-import io.ktor.server.response.respondText
 import dev.michaellamb.tutorial.plugins.installAdminCsrf
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -59,11 +69,31 @@ import java.time.Instant
 
 private val VALID_EXPIRY = setOf("today", "day", "week")
 
-/** The `?error=` values the notes page understands. A fixed set: the query string is never echoed. */
-private val ERROR_MESSAGES = mapOf(
-    "publish" to "The store did not confirm that note, so it may not have been published. Nothing was posted to Discord — check the list below before trying again.",
-    "delete" to "The store did not confirm that delete, so the note may still be live. Its Discord post was left in place.",
-)
+/** The `?notice=` values the notes page understands. A fixed set: the query string is never echoed. */
+private val NOTICES = mapOf("published" to "Published.", "deleted" to "Deleted.")
+
+private const val PUBLISH_FAILED =
+    "The store did not confirm that note, so it may not have been published. Nothing was posted to Discord — check the list below before trying again."
+private const val DELETE_FAILED =
+    "The store did not confirm that delete, so the note may still be live. Its Discord post was left in place."
+
+private const val PANEL_ID = "notes-admin"
+private const val ENTRIES_ID = "entries"
+
+/** What the page should say and keep besides the entries themselves. */
+private data class NotesView(
+    val draftBody: String = "",
+    val draftUrl: String = "",
+    val draftExpiry: String = "today",
+    val formError: String? = null,
+    val listError: String? = null,
+    val notice: String? = null,
+) {
+    val failed: Boolean get() = formError != null || listError != null
+}
+
+/** How much of the page a response carries. */
+private enum class Part { PAGE, PANEL, ENTRIES }
 
 private val log = LoggerFactory.getLogger("dev.michaellamb.tutorial.admin.AdminRoutes")
 
@@ -85,53 +115,82 @@ fun Route.adminRoutes(
     onEntriesChanged: () -> Unit = {},
     integrations: IntegrationConfig = IntegrationConfig.fromEnv(),
 ) {
+    /**
+     * Reads the list and answers with [part] of the page. A failed attempt (see [NotesView.failed])
+     * is a 422 either way, so htmx swaps it in and a plain form shows the page again, draft intact.
+     */
+    suspend fun ApplicationCall.respondNotes(view: NotesView, part: Part) {
+        val result = runCatching { nowStore.list() }
+        val entries = result.getOrDefault(emptyList())
+        val html = when (part) {
+            Part.PAGE -> renderAdminPage(entries, result.isFailure, paths, view)
+            Part.PANEL -> htmlFragment { notesPanel(entries, result.isFailure, paths, view) }
+            Part.ENTRIES -> htmlFragment { entriesList(entries, result.isFailure, paths, view) }
+        }
+        respondAdminHtml(html, if (view.failed) HttpStatusCode.UnprocessableEntity else null)
+    }
+
     route(paths.notes) {
-        // Route-scoped: these JS-free form POSTs are the CSRF-vulnerable surface, and applying
+        // Route-scoped: these form POSTs are the CSRF-vulnerable surface, and applying
         // the check application-wide would break the cross-origin POST /notes. See plugins/Csrf.kt.
         installAdminCsrf()
 
         get {
-            val result = runCatching { nowStore.list() }
-            call.respondText(
-                renderAdminPage(
-                    result.getOrDefault(emptyList()),
-                    result.isFailure,
-                    paths,
-                    ERROR_MESSAGES[call.request.queryParameters["error"]],
-                ),
-                ContentType.Text.Html,
-            )
+            call.respondNotes(NotesView(notice = NOTICES[call.request.queryParameters["notice"]]), Part.PAGE)
         }
 
         post("/entries") {
             val params = call.receiveParameters()
-            val body = params["body"]?.trim().orEmpty()
-            val url = params["url"]?.trim()?.takeIf { it.isNotBlank() }
-            val expiry = params["expiry"]?.takeIf { it in VALID_EXPIRY } ?: "today"
-            if (body.isBlank()) return@post call.respondRedirect(paths.notes)
-            val entry = runCatching { nowStore.create(body, url, expiry) }.getOrNull()
-                ?: return@post call.respondRedirect("${paths.notes}?error=publish")
+            val draft = NotesView(
+                draftBody = params["body"]?.trim().orEmpty(),
+                draftUrl = params["url"]?.trim().orEmpty(),
+                draftExpiry = params["expiry"]?.takeIf { it in VALID_EXPIRY } ?: "today",
+            )
+            val part = if (call.isHtmxRequest) Part.PANEL else Part.PAGE
+            val problem = when {
+                draft.draftBody.isBlank() -> "Write something before publishing."
+                draft.draftUrl.isNotEmpty() && !draft.draftUrl.isWebUrl() -> "The link must start with http:// or https://."
+                else -> null
+            }
+            if (problem != null) return@post call.respondNotes(draft.copy(formError = problem), part)
+
+            val entry = runCatching { nowStore.create(draft.draftBody, draft.draftUrl.takeIf { it.isNotEmpty() }, draft.draftExpiry) }.getOrNull()
+                ?: return@post call.respondNotes(draft.copy(formError = PUBLISH_FAILED), part)
             onEntriesChanged()
-            // Push the saved note to homelab-bot (#general) without blocking the redirect or
+            // Push the saved note to homelab-bot (#general) without blocking the response or
             // letting a bot-side hiccup fail the publish. Best-effort: no retry, failure logged.
             call.application.launch { bestEffort("announce to homelab-bot") { NoteHook.announce(client, entry, integrations) } }
-            call.respondRedirect(paths.notes)
+            if (call.isHtmxRequest) {
+                // A fresh, empty form and the new list. The notice is said here, before the list is
+                // re-read, so a list that fails to load cannot make a confirmed publish look lost.
+                call.respondNotes(NotesView(notice = NOTICES.getValue("published")), Part.PANEL)
+            } else {
+                call.respondRedirect("${paths.notes}?notice=published")
+            }
         }
 
         post("/entries/{id}/delete") {
             val id = call.parameters["id"]?.takeIf { it.isNotBlank() }
                 ?: return@post call.respondRedirect(paths.notes)
+            val part = if (call.isHtmxRequest) Part.ENTRIES else Part.PAGE
             // NowStore.delete throws unless the store confirmed the delete (or the entry was
             // already gone), so the embed is only retracted for a note that is really off the page.
             if (runCatching { nowStore.delete(id) }.isFailure) {
-                return@post call.respondRedirect("${paths.notes}?error=delete")
+                return@post call.respondNotes(NotesView(listError = DELETE_FAILED), part)
             }
             onEntriesChanged()
             call.application.launch { bestEffort("retract from homelab-bot") { NoteHook.retract(client, id, integrations) } }
-            call.respondRedirect(paths.notes)
+            if (call.isHtmxRequest) {
+                call.respondNotes(NotesView(notice = NOTICES.getValue("deleted")), Part.ENTRIES)
+            } else {
+                call.respondRedirect("${paths.notes}?notice=deleted")
+            }
         }
     }
 }
+
+/** http(s) only: these links are rendered as `href`s on public pages. */
+internal fun String.isWebUrl(): Boolean = startsWith("http://") || startsWith("https://")
 
 private fun relativeUntil(epochSeconds: Long): String {
     val secs = epochSeconds - Instant.now().epochSecond
@@ -143,94 +202,118 @@ private fun relativeUntil(epochSeconds: Long): String {
     }
 }
 
-private fun renderAdminPage(entries: List<NowEntry>, loadFailed: Boolean, paths: AdminPaths, error: String? = null): String =
+private fun renderAdminPage(entries: List<NowEntry>, loadFailed: Boolean, paths: AdminPaths, view: NotesView): String =
     "<!DOCTYPE html>\n" + createHTML().html {
         attributes["lang"] = "en"
         head {
             meta(charset = "utf-8")
             meta(name = "viewport", content = "width=device-width, initial-scale=1")
             title { +"now · admin" }
-            style { unsafe { +ADMIN_CSS } }
+            style { unsafe { +ADMIN_CSS; +ADMIN_FORM_CSS } }
             adminNavScript()
+            adminHtmx()
         }
         body {
+            watchForFailedRequests()
             adminNavBar()
             div("wrap") {
                 p("nav") { a(href = paths.projects) { +"Projects →" } }
                 h1 { +"Recently updated — admin" }
                 p("sub") { +"Publish a short blurb to the /now page. Entries expire automatically." }
+                requestFailedNotice()
+                notesPanel(entries, loadFailed, paths, view)
+            }
+        }
+    }
 
-                if (error != null) {
-                    div("banner") {
-                        attributes["role"] = "alert"
-                        +error
-                    }
-                }
-                if (loadFailed) {
-                    div("banner") {
-                        +"Couldn't load current entries from the store — check NOW_STORE_URL and the Access service-token credentials."
-                    }
-                }
-
-                form(action = "${paths.notes}/entries", method = FormMethod.post, classes = "publish") {
-                    textArea {
-                        name = "body"
-                        attributes["required"] = "required"
-                        attributes["rows"] = "3"
-                        attributes["maxlength"] = "600"
-                        attributes["placeholder"] = "What did you ship or update?"
-                    }
-                    input(type = InputType.url, name = "url") {
-                        attributes["placeholder"] = "https://… (optional link)"
-                    }
-                    div("row") {
-                        select {
-                            name = "expiry"
-                            option {
-                                value = "today"
-                                selected = true
-                                +"Tonight (midnight Central)"
-                            }
-                            option {
-                                value = "day"
-                                +"+1 day"
-                            }
-                            option {
-                                value = "week"
-                                +"+1 week"
-                            }
+/** The publish form and the list: what a publish replaces. */
+private fun FlowContent.notesPanel(entries: List<NowEntry>, loadFailed: Boolean, paths: AdminPaths, view: NotesView) {
+    div {
+        id = PANEL_ID
+        if (view.formError != null) {
+            div("banner") {
+                attributes["role"] = "alert"
+                +view.formError
+            }
+        }
+        form(action = "${paths.notes}/entries", method = FormMethod.post, classes = "publish") {
+            htmxPost("${paths.notes}/entries", "#$PANEL_ID")
+            textArea {
+                name = "body"
+                attributes["required"] = "required"
+                attributes["rows"] = "3"
+                attributes["maxlength"] = "600"
+                attributes["placeholder"] = "What did you ship or update?"
+                +view.draftBody
+            }
+            input(type = InputType.url, name = "url") {
+                attributes["placeholder"] = "https://… (optional link)"
+                value = view.draftUrl
+            }
+            div("row") {
+                select {
+                    name = "expiry"
+                    listOf("today" to "Tonight (midnight Central)", "day" to "+1 day", "week" to "+1 week").forEach { (key, label) ->
+                        option {
+                            value = key
+                            selected = key == view.draftExpiry
+                            +label
                         }
-                        button(type = ButtonType.submit) { +"Publish" }
                     }
                 }
+                button(type = ButtonType.submit) { +"Publish" }
+            }
+        }
+        entriesList(entries, loadFailed, paths, view)
+    }
+}
 
-                h2 { +"Current entries" }
-                if (entries.isEmpty()) {
-                    p("empty") { +"No entries right now." }
-                } else {
-                    entries.forEach { e ->
-                        div("entry") {
-                            div("body") { +e.body }
-                            div("meta") {
-                                if (!e.url.isNullOrBlank()) {
-                                    a(href = e.url, target = "_blank") {
-                                        attributes["rel"] = "noopener"
-                                        +e.url
-                                    }
-                                }
-                                span("time") { +"expires ${relativeUntil(e.expiresAt)}" }
-                            }
-                            form(action = "${paths.notes}/entries/${e.id}/delete", method = FormMethod.post, classes = "del") {
-                                button(type = ButtonType.submit, classes = "danger") {
-                                    +"Delete"
-                                }
-                            }
+/** The list alone: what a delete replaces, so a half-written note in the form above survives it. */
+private fun FlowContent.entriesList(entries: List<NowEntry>, loadFailed: Boolean, paths: AdminPaths, view: NotesView) {
+    div {
+        id = ENTRIES_ID
+        h2 { +"Current entries" }
+        if (view.notice != null) {
+            div("notice") {
+                attributes["role"] = "status"
+                +view.notice
+            }
+        }
+        if (view.listError != null) {
+            div("banner") {
+                attributes["role"] = "alert"
+                +view.listError
+            }
+        }
+        if (loadFailed) {
+            div("banner") {
+                +"Couldn't load current entries from the store — check NOW_STORE_URL and the Access service-token credentials."
+            }
+        } else if (entries.isEmpty()) {
+            p("empty") { +"No entries right now." }
+        }
+        entries.forEach { e ->
+            div("entry") {
+                div("body") { +e.body }
+                div("meta") {
+                    if (!e.url.isNullOrBlank()) {
+                        a(href = e.url, target = "_blank") {
+                            attributes["rel"] = "noopener"
+                            +e.url
                         }
+                    }
+                    span("time") { +"expires ${relativeUntil(e.expiresAt)}" }
+                }
+                form(action = "${paths.notes}/entries/${e.id}/delete", method = FormMethod.post, classes = "del") {
+                    htmxPost("${paths.notes}/entries/${e.id}/delete", "#$ENTRIES_ID")
+                    button(type = ButtonType.submit, classes = "danger") {
+                        +"Delete"
                     }
                 }
             }
         }
     }
+}
 
 private val ADMIN_CSS = """
 :root { color-scheme: light dark; }
@@ -243,7 +326,6 @@ body { font-family: -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-
 h1 { font-size: 1.4rem; margin: 0 0 0.25rem; }
 h2 { font-size: 1.05rem; margin: 2rem 0 0.5rem; }
 .sub { opacity: 0.6; margin: 0 0 1.5rem; font-size: 0.9rem; }
-.banner { background: rgba(220,80,80,0.12); border: 1px solid rgba(220,80,80,0.4); border-radius: 8px; padding: 0.7rem 0.9rem; font-size: 0.85rem; margin-bottom: 1.25rem; }
 .publish { display: flex; flex-direction: column; gap: 0.6rem; }
 .publish textarea, .publish input { width: 100%; font: inherit; padding: 0.6rem 0.7rem; border-radius: 8px; border: 1px solid rgba(127,127,127,0.4); background: transparent; color: inherit; }
 .publish textarea { resize: vertical; }

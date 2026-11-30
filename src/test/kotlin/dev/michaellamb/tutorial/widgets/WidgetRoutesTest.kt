@@ -253,9 +253,12 @@ class WidgetRoutesTest {
         mount()
         script[NOW_STORE_HOST] = down(HttpStatusCode.Forbidden)
         val response = adminPost("/notes/entries/abc/delete")
-        assertEquals("/notes?error=delete", response.headers[HttpHeaders.Location])
+        // Not a redirect: the page comes straight back, saying so (the list is then re-read).
+        assertEquals(HttpStatusCode.UnprocessableEntity, response.status)
+        assertTrue("did not confirm that delete" in response.bodyAsText())
         delay(200) // long enough for a wrongly launched retract to have reached the scripted bot
-        assertEquals(listOf("DELETE $NOW_STORE_HOST/entries/abc"), seen, "DELETE is not retried and no hook is called")
+        assertEquals(1, seen.count { it.startsWith("DELETE") }, "DELETE is not retried")
+        assertEquals(0, requestsTo("bot.test"), "no hook is called")
     }
 
     @Test
@@ -263,7 +266,7 @@ class WidgetRoutesTest {
         mount()
         var auth: String? = null
         script["bot.test"] = { req -> auth = req.headers[HttpHeaders.Authorization]; respond("", HttpStatusCode.NoContent) }
-        assertEquals("/notes", adminPost("/notes/entries/abc/delete").headers[HttpHeaders.Location])
+        assertEquals("/notes?notice=deleted", adminPost("/notes/entries/abc/delete").headers[HttpHeaders.Location])
         awaitHook("DELETE bot.test/hooks/now-entry/abc")
         assertEquals("Bearer s3cret", auth)
     }
@@ -272,7 +275,7 @@ class WidgetRoutesTest {
     fun `a confirmed publish announces the stored note once`() = testApplication {
         mount()
         script[NOW_STORE_HOST] = { json(ENTRY, HttpStatusCode.Created) }
-        assertEquals("/notes", adminPost("/notes/entries", "body" to "Shipped it").headers[HttpHeaders.Location])
+        assertEquals("/notes?notice=published", adminPost("/notes/entries", "body" to "Shipped it").headers[HttpHeaders.Location])
         awaitHook("POST bot.test/hooks/now-entry")
         delay(200)
         assertEquals(1, requestsTo("bot.test"))
@@ -283,7 +286,7 @@ class WidgetRoutesTest {
         mount()
         script[NOW_STORE_HOST] = { json(ENTRY, HttpStatusCode.Created) }
         script["bot.test"] = down(HttpStatusCode.ServiceUnavailable)
-        assertEquals("/notes", adminPost("/notes/entries", "body" to "Shipped it").headers[HttpHeaders.Location])
+        assertEquals("/notes?notice=published", adminPost("/notes/entries", "body" to "Shipped it").headers[HttpHeaders.Location])
         awaitHook("POST bot.test/hooks/now-entry")
         delay(200)
         assertEquals(1, requestsTo("bot.test"), "the hook POST is not retried either")
@@ -293,7 +296,7 @@ class WidgetRoutesTest {
     fun `deleting an entry that already expired counts as deleted`() = testApplication {
         mount()
         script[NOW_STORE_HOST] = down(HttpStatusCode.NotFound)
-        assertEquals("/notes", adminPost("/notes/entries/abc/delete").headers[HttpHeaders.Location])
+        assertEquals("/notes?notice=deleted", adminPost("/notes/entries/abc/delete").headers[HttpHeaders.Location])
         awaitHook("DELETE bot.test/hooks/now-entry/abc") // gone from the page either way, so the post goes too
     }
 
@@ -302,8 +305,9 @@ class WidgetRoutesTest {
         mount()
         script[NOW_STORE_HOST] = down(HttpStatusCode.BadGateway)
         val response = adminPost("/notes/entries", "body" to "Shipped it")
-        assertEquals("/notes?error=publish", response.headers[HttpHeaders.Location])
-        assertEquals(1, requestsTo(NOW_STORE_HOST), "a retried POST would publish the note twice")
+        assertEquals(HttpStatusCode.UnprocessableEntity, response.status)
+        assertTrue("may not have been published" in response.bodyAsText())
+        assertEquals(1, seen.count { it.startsWith("POST $NOW_STORE_HOST") }, "a retried POST would publish the note twice")
         delay(200)
         assertEquals(0, requestsTo("bot.test"))
     }
@@ -320,14 +324,14 @@ class WidgetRoutesTest {
     }
 
     @Test
-    fun `the error banner shows a fixed message and never echoes the query string`() = testApplication {
+    fun `the notice shows a fixed message and never echoes the query string`() = testApplication {
         mount()
-        suspend fun page(query: String) = client.get("/notes?error=$query") { header(HttpHeaders.Host, ADMIN) }.bodyAsText()
-        assertTrue("did not confirm that delete" in page("delete"))
-        assertTrue("may not have been published" in page("publish"))
+        suspend fun page(query: String) = client.get("/notes?notice=$query") { header(HttpHeaders.Host, ADMIN) }.bodyAsText()
+        assertTrue("role=\"status\">Deleted." in page("deleted"))
+        assertTrue("role=\"status\">Published." in page("published"))
         val odd = page("%3Cscript%3Ealert(1)%3C/script%3E")
         assertFalse("alert(1)" in odd)
-        assertFalse("role=\"alert\"" in odd)
+        assertFalse("role=\"status\"" in odd)
     }
 
     private companion object {
