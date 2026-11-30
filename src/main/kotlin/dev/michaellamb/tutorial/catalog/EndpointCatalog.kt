@@ -476,7 +476,7 @@ internal val tourEndpoints: List<EndpointCard> = listOf(
     EndpointCard(
         method = "GET",
         path = "/tour/context-parameters",
-        summary = "Kotlin 2.2 preview — implicit, named dependencies for a whole call tree.",
+        summary = "Context parameters (no compiler flag needed on Kotlin 2.4) — implicit, named dependencies for a whole call tree.",
         snippet = """
             context(ctx: RequestContext, audit: AuditLog)
             fun publish(title: String): String { ... }

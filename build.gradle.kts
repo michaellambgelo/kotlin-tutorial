@@ -1,7 +1,7 @@
 plugins {
-    kotlin("jvm") version "2.2.20"
-    kotlin("plugin.serialization") version "2.2.20"
-    id("io.ktor.plugin") version "3.5.0"
+    kotlin("jvm") version "2.4.0"
+    kotlin("plugin.serialization") version "2.4.0"
+    id("io.ktor.plugin") version "3.5.2"
     application
 }
 
@@ -14,12 +14,9 @@ application {
 
 kotlin {
     jvmToolchain(21)
-    compilerOptions {
-        // Context parameters are a Kotlin 2.2 preview feature and are off by default; /tour/context
-        // -parameters exists to demonstrate them. They replace the earlier -Xcontext-receivers
-        // design, so the old flag name will not work on 2.2.
-        freeCompilerArgs.add("-Xcontext-parameters")
-    }
+    // No compiler flags: context parameters (/tour/context-parameters) were a 2.2 preview behind
+    // -Xcontext-parameters. On language version 2.4 they need no flag — the compiler warns that it
+    // is redundant. (Which release first enabled them by default was not checked.)
 }
 
 repositories {
@@ -27,10 +24,11 @@ repositories {
 }
 
 dependencies {
-    // Ktor 3.5.0's BOM lands Netty on 4.2.13.Final, which carries 19 advisories across
+    // Ktor 3.5.0's BOM landed Netty on 4.2.13.Final, which carries 19 advisories across
     // netty-codec-http (9), netty-codec-http2 (5), netty-handler (3), netty-codec-compression,
     // and the epoll/kqueue native transports. 4.2.17.Final is the first release clear of all of
-    // them (CVE-2026-59903 alone needs 4.2.17). Drop this pin once Ktor's BOM catches up.
+    // them (CVE-2026-59903 alone needs 4.2.17). Ktor 3.5.2's BOM only reaches 4.2.16.Final, so
+    // the pin still does work. Drop it once Ktor's BOM catches up.
     implementation(platform("io.netty:netty-bom:4.2.17.Final"))
 
     implementation("io.ktor:ktor-server-netty")
@@ -105,6 +103,9 @@ dependencies {
 
 // Ktor's OpenAPI compiler plugin: generate the spec from the routing tree at build time,
 // inferring request/response/param schemas from call.receive/call.respond/call.parameters.
+// From Ktor 3.5.1 the plugin needs Kotlin 2.4.0+. On an older compiler it does NOT fail the build:
+// it prints one "OpenAPI inference will be skipped" warning at configure time and the spec ships
+// with no schemas. SwaggerRoutesTest is what catches that — keep Kotlin and Ktor moving together.
 ktor {
     openApi {
         enabled = true

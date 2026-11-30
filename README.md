@@ -19,12 +19,13 @@ Deployed to `node5` of the homelab Pi cluster, reachable at `https://kotlin-tuto
 | `GET /` | interactive HTML directory of every route with live "Run ▶" buttons (kotlinx.html DSL). Leads with Notes + Widgets; the language tour follows below. Each card carries a **Docs ↗** link into Swagger |
 | `GET /swagger` | Swagger UI; the OpenAPI spec is inferred from the routing tree at compile time by Ktor's `openApi` plugin, then post-processed in `plugins/OpenApi.kt` (which also supplies the `operationId`, tag and summary Ktor leaves empty). Deep linking is on, so `…/swagger?docExpansion=none#/Tour/get_tour_variables` opens that one operation |
 | `GET /metrics` | Prometheus scrape target (Micrometer) |
-| `GET /archive` | Type-safe routing from `@Resource` classes — filters decoded into a constructor, not read from `call.parameters` |
+| `GET /archive`, `GET /archive/{name}` | Type-safe routing from `@Resource` classes — filters decoded into a constructor, not read from `call.parameters` |
 | `GET /htmx` | The same interaction as the home page's Run buttons, with no hand-written JavaScript |
+| `GET /htmx/chapter/{name}` | The HTML fragment `/htmx` swaps in |
 | `GET /stream/now` | The /now digest over Server-Sent Events, fed by a cold `Flow` |
 | `GET /ws/now` | The WebSocket sibling of `/stream/now` |
 | `GET /signage` | Full-page, TV-sized view of the `/widgets/now.json` digest (poster/box art, QR codes for note links, commit marquee); auto-refreshes every 5 min. Cast via homelab-bot's `/signage` command |
-| `POST /demo-auth/token` | Mints a demo JWT. These routes protect nothing — the real admin, on admin.michaellamb.dev, is gated by Cloudflare Access |
+| `POST /demo-auth/token`, `GET /demo-auth/decode`, `GET /demo-auth/whoami` | Mint, decode and present a demo JWT. These routes protect nothing — the real admin, on admin.michaellamb.dev, is gated by Cloudflare Access |
 
 ### Language tour (`/tour/*`)
 
@@ -55,11 +56,20 @@ Deployed to `node5` of the homelab Pi cluster, reachable at `https://kotlin-tuto
 | **Beyond the tour** | |
 | `GET /tour/collections` | `groupBy` / `sumOf` / `partition` / `runningFold` |
 | `GET /tour/higher-order-functions` | functions as values, `::` refs, composition. Query: `?x=10` |
+| `GET /tour/comparators` | `Comparable` vs `Comparator`, `compareBy`/`thenBy`, null placement, sort stability |
 | `GET /tour/sequences` | lazy vs eager evaluation, short-circuit, `generateSequence` |
 | `GET /tour/coroutines` | `suspend` + `coroutineScope { async { ... } }` parallel-vs-sequential timing |
+| `GET /tour/flow` | cold streams — operators, backpressure, hot vs cold |
 | `GET /tour/result` | `runCatching` / `Result` / `fold` / `getOrElse`. Query: `?n=16` |
 | `GET /tour/generics` | bounded type params `<T : Comparable<T>>`, `out` variance, `reified` |
+| `GET /tour/operators` | `operator fun` — `plus`, `times`, `get`/`set`, `invoke`, `contains`, `compareTo`, `==` vs `===` |
+| `GET /tour/property-delegates` | writing your own `by` delegate: `getValue`/`setValue` and `KProperty` |
+| `GET /tour/type-alias` | `typealias` is a name, not a type — the contrast with value classes |
+| `GET /tour/recursion` | `tailrec` as a checked claim, nested vs `inner` classes |
+| `GET /tour/contracts` | how `isNullOrBlank()` smart-casts — telling the compiler what a function proved |
+| `GET /tour/context-parameters` | context parameters (no compiler flag needed on Kotlin 2.4) — implicit, named dependencies for a call tree |
 | `GET /tour/reflection` | `KClass`, `memberProperties`, callable references |
+| `GET /tour/java-interop` | platform types (`String!`), `@JvmStatic`/`@JvmOverloads` |
 
 The beginner and intermediate sections track the chapters of the official
 [Kotlin tour](https://kotlinlang.org/docs/kotlin-tour-welcome.html); the rest are extras this service adds on top.

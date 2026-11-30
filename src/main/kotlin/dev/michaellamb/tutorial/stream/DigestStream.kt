@@ -4,7 +4,7 @@
  * Pedagogical focus: **cold Flow**, and what "cold" buys you.
  *
  * `digestFlow` is cold — the `flow { }` block does not run until someone calls `collect`, and it
- * runs again, independently, for every collector. That is why one `val` can serve every connected
+ * runs again, independently, for every collector. That is why one recipe can serve every connected
  * client without them sharing state: each SSE session gets its own execution of the builder. (A hot
  * `SharedFlow` would be the opposite trade: one execution, many subscribers. The right choice here
  * is cold, because each client should get a value immediately on connect rather than waiting for the
@@ -37,14 +37,17 @@ import kotlin.time.Duration.Companion.seconds
 
 private val json: ObjectMapper = ObjectMapper().registerModule(JavaTimeModule())
 
-/** How often the digest is rebuilt. Matches WidgetCache's TTL, so most ticks are cache hits. */
+/**
+ * How often the digest is rebuilt. The same period as WidgetCache's TTL, but [buildDigest] does not
+ * go through that cache: every tick, for every connected client, fans out to the upstreams.
+ */
 private val POLL_INTERVAL = 60.seconds
 
 /**
  * A cold stream of digests: one immediately, then one per [POLL_INTERVAL].
  *
- * Note this is a plain `val` of a `Flow`, not a function returning one — a cold flow is a *recipe*,
- * so the same value can be safely collected by any number of clients.
+ * A function rather than a `val` only because the recipe closes over the [client]. A cold flow is a
+ * *recipe*, so one returned value could still be collected safely by any number of clients.
  */
 internal fun digestFlow(client: HttpClient): Flow<NowDigest> = flow {
     while (true) {
@@ -62,8 +65,10 @@ private fun digestJsonFlow(client: HttpClient): Flow<String> =
 fun Route.digestStreamRoutes(client: HttpClient) {
     /*
      * SSE: one-way, server -> client, over a plain HTTP response that stays open. Reconnection is
-     * the browser's job (EventSource retries automatically), which is why this is the right fit for
-     * /signage — a TV that must recover on its own after a network blip with nobody in the room.
+     * the browser's job (EventSource retries automatically), which makes it the natural fit for a
+     * screen like /signage — a TV that must recover on its own after a network blip with nobody in
+     * the room. Not wired up yet: /signage still uses a meta refresh, and nothing in this repo
+     * consumes this stream.
      */
     sse("/stream/now") {
         digestJsonFlow(client).collect { payload ->
@@ -72,9 +77,9 @@ fun Route.digestStreamRoutes(client: HttpClient) {
     }
 
     /*
-     * WebSocket: the duplex sibling. Same data, but the client can talk back — so this one answers
-     * "refresh" on demand instead of only on the timer. Strictly more capable and strictly more
-     * work: no automatic reconnect, and a protocol upgrade some proxies mishandle.
+     * WebSocket: the duplex sibling. Same data, and the client *could* talk back — but this handler
+     * never reads incoming frames, so today it is one-way like the SSE route. Strictly more capable
+     * and strictly more work: no automatic reconnect, and a protocol upgrade some proxies mishandle.
      */
     webSocket("/ws/now") {
         digestJsonFlow(client).collect { payload ->
