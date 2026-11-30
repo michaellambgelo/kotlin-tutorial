@@ -35,8 +35,16 @@ private const val HTMX_CONFIG =
     """{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},""" +
         """{"code":"422","swap":true},{"code":"[45]..","swap":false,"error":true}]}"""
 
-fun HEAD.htmxScripts() {
+/** The tour cards' htmx extension — see the comment at the top of the file itself. */
+const val TOUR_RUN_SCRIPT = "/assets/js/tour-run.js"
+
+/**
+ * [tourCards] adds the extension the tour cards' Run controls need. `defer` on both: deferred
+ * scripts run in document order, so the extension finds `htmx` already defined.
+ */
+fun HEAD.htmxScripts(tourCards: Boolean = false) {
     script(src = HTMX_SCRIPT) { defer = true }
+    if (tourCards) script(src = TOUR_RUN_SCRIPT) { defer = true }
     meta(name = "htmx-config", content = HTMX_CONFIG)
 }
 

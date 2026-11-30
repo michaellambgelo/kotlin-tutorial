@@ -1,10 +1,9 @@
 /*
  * A self-contained htmx demo at GET /htmx.
  *
- * The smallest possible htmx page: click a control, replace part of the DOM, no hand-written
- * JavaScript. The home page now uses the same idea for real work (its notes form, widget cards and
- * health badge — home/HomeRoutes.kt); its `Run ▶` buttons still use fetch(), so the two approaches
- * can be read side by side. htmx itself is vendored and loaded by htmx/Fragments.kt.
+ * The smallest htmx page here: click a control, replace part of the DOM. The fragment it swaps in
+ * is a chapter of tour cards (home/TourCards.kt) — the same fragment the home page loads as you
+ * scroll — so one route serves both pages. htmx itself is vendored and loaded by htmx/Fragments.kt.
  *
  * Pedagogical focus: **typed attributes over stringly-typed ones, again**. Ktor's htmx integration
  * gives kotlinx.html an `hx { }` block whose properties are `var`s backed by property delegates
@@ -20,6 +19,8 @@ package dev.michaellamb.tutorial.htmx
 import dev.michaellamb.tutorial.catalog.tourChapters
 import io.ktor.htmx.HxSwap
 import io.ktor.htmx.html.hx
+import dev.michaellamb.tutorial.home.TOUR_CARD_CSS
+import dev.michaellamb.tutorial.home.chapterFragment
 import io.ktor.http.ContentType
 import io.ktor.server.htmx.isHtmx
 import io.ktor.server.response.respondText
@@ -56,19 +57,9 @@ fun Route.htmxRoutes() {
     // into the target element, so anything more would be discarded.
     get("/htmx/chapter/{name}") {
         val name = call.parameters["name"].orEmpty()
-        val routes = tourChapters[name].orEmpty()
-        call.respondFragment {
-            div("fragment") {
-                h2 { +"$name — ${routes.size} routes" }
-                // Proves the header round-trip: this is only "true" when htmx made the request.
-                p("meta") { +"served to an htmx request: ${call.request.isHtmx}" }
-                ul {
-                    routes.forEach { path ->
-                        li { a(href = path) { code { +path } } }
-                    }
-                }
-            }
-        }
+        // `isHtmx` proves the header round-trip: it is only true when htmx made the request.
+        val servedToHtmx = call.request.isHtmx
+        call.respondFragment { chapterFragment(name, servedToHtmx) }
     }
 }
 
@@ -80,16 +71,17 @@ private fun renderHtmxPage(): String {
             meta(charset = "utf-8")
             meta(name = "viewport", content = "width=device-width, initial-scale=1")
             title("kotlin-tutorial — htmx")
-            htmxScripts() // vendored, see htmx/Fragments.kt
-            style { unsafe { +CSS } }
+            htmxScripts(tourCards = true) // vendored, see htmx/Fragments.kt
+            style { unsafe { +TOUR_CARD_CSS; +CSS } }
         }
         body {
             h1 { +"htmx" }
             p {
-                +"The same interaction as the home page's "
+                +"Each button below declares where to GET from and which element to replace; htmx does "
+                +"the rest. What comes back is a chapter of tour cards — the same fragment the home "
+                +"page loads as you scroll — and each card's "
                 code { +"Run ▶" }
-                +" buttons, with no hand-written JavaScript. Each button declares where to GET from "
-                +"and which element to replace; htmx does the rest."
+                +" works the same way, one level down."
             }
 
             div("row") {
