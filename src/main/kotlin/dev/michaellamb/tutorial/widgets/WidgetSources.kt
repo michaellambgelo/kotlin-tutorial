@@ -12,6 +12,10 @@
  */
 package dev.michaellamb.tutorial.widgets
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import io.ktor.client.HttpClient
 import io.ktor.http.ContentType
 import io.ktor.server.application.ApplicationCall
@@ -41,8 +45,20 @@ class WidgetSources(val client: HttpClient, val cache: WidgetCache, val config: 
 
     suspend fun updates(): List<NowEntry>? = cache.getOrNull(UPDATES, WIDGET_TTL) { nowStore.list() }
 
-    /** The admin form published or deleted a note: drop the cached list so readers see it at once. */
-    fun updatesChanged() = cache.invalidate(UPDATES)
+    /**
+     * Counts changes this service made itself, before the cache would notice them. A `StateFlow`
+     * rather than a stream of events on purpose: a reader notes the number, does its work, then
+     * waits for the number to differ — so a change that lands *while* it was working is still seen.
+     * An event with no memory would have been missed.
+     */
+    private val changeCount = MutableStateFlow(0)
+    val revision: StateFlow<Int> = changeCount.asStateFlow()
+
+    /** The admin form published or deleted a note: drop the cached list and wake the live streams. */
+    fun updatesChanged() {
+        cache.invalidate(UPDATES)
+        changeCount.update { it + 1 }
+    }
 }
 
 /**

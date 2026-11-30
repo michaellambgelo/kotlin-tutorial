@@ -17,6 +17,23 @@
  *
  * Nobody can tap a signage screen, so a note's link is rendered as a scannable QR code
  * (SignageQr.kt) rather than an anchor.
+ *
+ * Pedagogical focus: the page is complete as HTML, and stays current over one open connection.
+ * Each section is rendered here once, by [signageSections], for two readers: the first response,
+ * and /stream/now (stream/DigestStream.kt), which sends a section again as a named event whenever
+ * what it shows has changed. htmx's sse extension swaps each event into the element that names it:
+ *
+ *     <body hx-ext="sse" sse-connect="/stream/now">
+ *       <div class="signage-slot" sse-swap="films"> …films… </div>
+ *
+ * Three things keep an unattended screen honest:
+ *  - a `version` event on every (re)connect makes the page ask [VERSION_PATH] whether the server
+ *    has been restarted since it loaded; if so the answer carries `HX-Refresh`, and the page reloads
+ *    once to pick up new markup and CSS;
+ *  - with JavaScript off there is no stream, so a `<noscript>` refresh reloads every five minutes,
+ *    as the page always did;
+ *  - an hourly refresh for everyone is the backstop for the case in between — scripts on, but the
+ *    script or the stream failed and nothing says so.
  */
 package dev.michaellamb.tutorial.signage
 
@@ -27,7 +44,16 @@ import dev.michaellamb.tutorial.widgets.NowDigest
 import dev.michaellamb.tutorial.widgets.NowEntry
 import dev.michaellamb.tutorial.widgets.WidgetSources
 import dev.michaellamb.tutorial.widgets.buildDigest
+import dev.michaellamb.tutorial.BuildInfo
+import dev.michaellamb.tutorial.htmx.htmlFragment
+import dev.michaellamb.tutorial.htmx.htmxScripts
 import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.response.header
+import io.ktor.server.response.respond
+import io.ktor.server.routing.openapi.hide
+import kotlinx.html.noScript
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -54,7 +80,41 @@ import java.time.Duration
 import java.time.Instant
 import kotlin.math.ceil
 
-private const val REFRESH_SECONDS = 300
+/** Without JavaScript the page cannot hear the stream, so it reloads on a timer as it always did. */
+private const val NOSCRIPT_REFRESH_SECONDS = 300
+
+/** With it, the stream keeps the page current; this only rescues a screen whose stream silently died. */
+private const val BACKSTOP_REFRESH_SECONDS = 3600
+
+internal const val VERSION_PATH = "/signage/version"
+
+/** What an empty section is sent as: an SSE event with no data is never delivered, and a comment keeps `:empty` true. */
+internal const val EMPTY_SECTION = "<!-- nothing to show -->"
+
+/**
+ * One independently refreshed part of the page. [shown] is everything a viewer can see in it, so
+ * "has it changed?" is a comparison of [shown] — for the notes card that includes the relative
+ * ages ("5m ago"), which change with the clock even when the data does not.
+ */
+internal class SignageSection(val event: String, val shown: Any, private val content: FlowContent.() -> Unit) {
+    fun render(into: FlowContent) = into.content()
+
+    /** The section as an event payload: its HTML, or [EMPTY_SECTION] when it renders nothing. */
+    fun html(): String = htmlFragment { content() }.ifEmpty { EMPTY_SECTION }
+}
+
+internal fun signageSections(digest: NowDigest, now: Instant = Instant.now()): List<SignageSection> {
+    val updates = digest.recentlyUpdated.take(4)
+    val films = digest.films.take(4)
+    val games = digest.games.take(5)
+    val commits = tickerItems(digest.repos)
+    return listOf(
+        SignageSection("updates", updates.map { Triple(it.body, it.url, humanAgo(it.createdAt, now)) }) { recentlyUpdatedSection(updates, now) },
+        SignageSection("films", films) { filmsSection(films) },
+        SignageSection("games", games) { gamesSection(games) },
+        SignageSection("commits", commits) { tickerTrack(commits) },
+    )
+}
 
 /** Rendered width of a note's QR code, in the page's pre-scale CSS pixels. */
 private const val QR_PIXELS = 132
@@ -64,54 +124,84 @@ fun Route.signageRoutes(sources: WidgetSources) {
         val digest = buildDigest(sources)
         call.respondText(renderSignage(digest), ContentType.Text.Html)
     }
+
+    // "Has the server been replaced since I loaded?" — asked by the page each time its stream
+    // (re)connects. `v` is the start id the page was rendered with. htmx acts on HX-Refresh by
+    // reloading the page; a 204 otherwise leaves it alone.
+    get(VERSION_PATH) {
+        if (call.request.queryParameters["v"] != BuildInfo.startId) call.response.header("HX-Refresh", "true")
+        call.response.header(HttpHeaders.CacheControl, "no-store")
+        call.respond(HttpStatusCode.NoContent)
+    }.hide()
 }
 
 private fun renderSignage(digest: NowDigest): String {
-    val body = createHTML().html {
+    // Not pretty-printed: the empty ticker must be truly empty for `:empty` to hide it.
+    val body = createHTML(prettyPrint = false).html {
         lang = "en"
         head {
             meta(charset = "utf-8")
             meta(name = "viewport", content = "width=device-width, initial-scale=1")
-            meta { httpEquiv = "refresh"; content = REFRESH_SECONDS.toString() }
+            noScript { meta { httpEquiv = "refresh"; content = NOSCRIPT_REFRESH_SECONDS.toString() } }
+            meta { httpEquiv = "refresh"; content = BACKSTOP_REFRESH_SECONDS.toString() }
+            htmxScripts(sse = true)
             title("michaellamb.dev — now")
             link(rel = "icon", href = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>K</text></svg>")
             style { unsafe { +SIGNAGE_CSS } }
         }
         body("signage-page") {
+            attributes["hx-ext"] = "sse"
+            attributes["sse-connect"] = "/stream/now"
+            val sections = signageSections(digest).associateBy { it.event }
             header("signage-header") {
                 span("eyebrow") { +"michaellamb.dev" }
                 h1 { +"Now" }
             }
             main("signage-grid") {
-                signageCard("Recently updated") { recentlyUpdatedSection(digest.recentlyUpdated) }
-                signageCard("Films") { filmsSection(digest.films) }
-                signageCard("Games") { gamesSection(digest.games) }
+                signageCard("Recently updated", sections.getValue("updates"))
+                signageCard("Films", sections.getValue("films"))
+                signageCard("Games", sections.getValue("games"))
             }
-            // Emits nothing at all when there are no commits — no empty strip on a quiet day.
-            commitTicker(digest.repos)
+            // Always present so the stream has somewhere to put commits; CSS hides it while empty,
+            // so a quiet day still leaves no empty strip on screen.
+            div("signage-ticker") {
+                attributes["sse-swap"] = "commits"
+                sections.getValue("commits").render(this)
+            }
+            // No content of its own: on each `version` event it asks whether to reload (see VERSION_PATH).
+            div {
+                attributes["hx-get"] = "$VERSION_PATH?v=${BuildInfo.startId}"
+                attributes["hx-trigger"] = "sse:version"
+                attributes["hx-swap"] = "none"
+            }
         }
     }
     return "<!DOCTYPE html>\n$body"
 }
 
-private fun FlowContent.signageCard(title: String, content: FlowContent.() -> Unit) {
+private fun FlowContent.signageCard(title: String, section: SignageSection) {
     div("signage-card") {
         h2("signage-card__title") { +title }
-        content()
+        // `display: contents` (see CSS): the slot exists for htmx to swap into, and takes no part
+        // in the card's layout, so the section inside it is laid out exactly as before.
+        div("signage-slot") {
+            attributes["sse-swap"] = section.event
+            section.render(this)
+        }
     }
 }
 
-private fun FlowContent.recentlyUpdatedSection(entries: List<NowEntry>) {
+private fun FlowContent.recentlyUpdatedSection(entries: List<NowEntry>, now: Instant) {
     if (entries.isEmpty()) {
         p("signage-empty") { +"nothing new right now" }
         return
     }
     div("signage-updates") {
-        entries.take(4).forEach { entry ->
+        entries.forEach { entry ->
             div("update-entry") {
                 div("update-text") {
                     p("update-body") { +entry.body }
-                    span("update-time") { +humanAgo(entry.createdAt) }
+                    span("update-time") { +humanAgo(entry.createdAt, now) }
                 }
                 // A link is dead weight on a display nobody can tap — show it as a code instead.
                 entry.url?.let { url ->
@@ -133,7 +223,7 @@ private fun FlowContent.filmsSection(films: List<DigestFilm>) {
         return
     }
     div("signage-films") {
-        films.take(4).forEach { film ->
+        films.forEach { film ->
             div("film-card") {
                 if (film.posterUrl != null) {
                     img(classes = "film-poster", src = film.posterUrl, alt = "${film.title} poster")
@@ -156,7 +246,7 @@ private fun FlowContent.gamesSection(games: List<DigestGame>) {
         return
     }
     div("signage-games") {
-        games.take(5).forEach { game ->
+        games.forEach { game ->
             div("game-row") {
                 img(classes = "game-art", src = game.artUrl, alt = "${game.name} cover")
                 div("game-meta") {
@@ -211,25 +301,22 @@ private const val TICKER_CHAR_PX = 8.4
 /** Per item: the 10px repo/title gap plus the 44px trailing gap. */
 private const val TICKER_ITEM_GAP_PX = 54.0
 
-private fun FlowContent.commitTicker(repos: List<DigestRepo>) {
-    val items = tickerItems(repos)
+private fun FlowContent.tickerTrack(items: List<Pair<String, String>>) {
     if (items.isEmpty()) return
     val repeats = tickerRepeats(items)
     // Scale the scroll to the text actually in one half so a long list doesn't crawl and a short
     // one doesn't race — the half is what travels past the screen in one animation cycle.
     val seconds = (items.size * repeats * 9).coerceIn(30, 180)
-    div("signage-ticker") {
-        div("ticker-track") {
-            attributes["style"] = "animation-duration: ${seconds}s"
-            repeat(2) { copy ->
-                div("ticker-half") {
-                    if (copy == 1) attributes["aria-hidden"] = "true"
-                    repeat(repeats) {
-                        items.forEach { (repo, commitTitle) ->
-                            span("ticker-item") {
-                                span("ticker-repo") { +repo }
-                                span("ticker-title") { +commitTitle }
-                            }
+    div("ticker-track") {
+        attributes["style"] = "animation-duration: ${seconds}s"
+        repeat(2) { copy ->
+            div("ticker-half") {
+                if (copy == 1) attributes["aria-hidden"] = "true"
+                repeat(repeats) {
+                    items.forEach { (repo, commitTitle) ->
+                        span("ticker-item") {
+                            span("ticker-repo") { +repo }
+                            span("ticker-title") { +commitTitle }
                         }
                     }
                 }
@@ -249,8 +336,8 @@ private fun formatPlaytime(minutes: Int): String = when {
     else -> "${minutes}m"
 }
 
-private fun humanAgo(from: Instant): String {
-    val secs = Duration.between(from, Instant.now()).seconds.coerceAtLeast(0)
+private fun humanAgo(from: Instant, now: Instant): String {
+    val secs = Duration.between(from, now).seconds.coerceAtLeast(0)
     return when {
         secs < 60 -> "just now"
         secs < 3600 -> "${secs / 60}m ago"
@@ -457,6 +544,11 @@ a { color: inherit; text-decoration: none; }
   white-space: nowrap;
 }
 .game-time { font-size: 13px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+
+/* Swap targets for the live stream: present for htmx, absent from layout. */
+.signage-slot { display: contents; }
+/* No commits: the strip is still in the document (the stream needs a target) but takes no room. */
+.signage-ticker:empty { display: none; }
 
 .signage-ticker {
   flex: 0 0 auto;

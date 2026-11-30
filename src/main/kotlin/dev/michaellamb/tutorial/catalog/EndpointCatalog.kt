@@ -538,7 +538,7 @@ internal val healthCard = EndpointCard(
 // `summary: ""` for every operation (it only fills one in from an explicit KDoc annotation).
 private val uncardedSummaries: Map<Pair<String, String>, String> = mapOf(
     ("GET" to "/") to "This page — a kotlinx.html DSL document listing every route.",
-    ("GET" to "/signage") to "Full-page TV view of the /now digest, cast to a display via homelab-bot.",
+    ("GET" to "/signage") to "Full-page TV view of the /now digest, kept current over /stream/now; cast to a display via homelab-bot.",
     ("POST" to "/demo-auth/token") to "Mint a demo JWT. Guards nothing — the real admin is admin.michaellamb.dev, behind Cloudflare Access.",
     ("GET" to "/demo-auth/decode") to "Read a JWT's claims WITHOUT the secret — signing is integrity, not confidentiality.",
     ("GET" to "/demo-auth/whoami") to "Requires a Bearer token; shows the validated principal.",
@@ -547,7 +547,7 @@ private val uncardedSummaries: Map<Pair<String, String>, String> = mapOf(
     ("GET" to "/metrics") to "Prometheus scrape target — request timings recorded by the Micrometer plugin.",
     ("GET" to "/archive") to "Type-safe routing: the tour index, filtered from an @Resource class rather than call.parameters.",
     ("GET" to "/archive/{name}") to "One tour chapter, addressed by a nested @Resource that keeps its parent's query params.",
-    ("GET" to "/stream/now") to "Server-Sent Events: the /now digest as a cold Flow, deduplicated and pushed on change.",
+    ("GET" to "/stream/now") to "Server-Sent Events: the /now digest as JSON and as HTML sections, each pushed when it changes.",
     ("GET" to "/ws/now") to "WebSocket sibling of /stream/now — same Flow, duplex transport.",
     ("GET" to "/widgets/now.json") to "Every /now section as one JSON document, fetched concurrently and degraded per-section.",
     ("GET" to "/notes") to "List every persisted note, newest first.",

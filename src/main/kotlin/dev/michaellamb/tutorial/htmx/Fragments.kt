@@ -36,6 +36,9 @@ private const val HTMX_CONFIG =
     """{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},""" +
         """{"code":"422","swap":true},{"code":"[45]..","swap":false,"error":true}]}"""
 
+/** htmx's Server-Sent Events extension, vendored at an exact version like htmx itself. */
+const val HTMX_SSE_SCRIPT = "/assets/js/htmx-ext-sse-2.2.4.js"
+
 private const val TOUR_RUN_RESOURCE = "static/js/tour-run.js"
 
 /**
@@ -59,8 +62,9 @@ val TOUR_RUN_SCRIPT: String by lazy {
  * [tourCards] adds the extension the tour cards' Run controls need. `defer` on both: deferred
  * scripts run in document order, so the extension finds `htmx` already defined.
  */
-fun HEAD.htmxScripts(tourCards: Boolean = false) {
+fun HEAD.htmxScripts(tourCards: Boolean = false, sse: Boolean = false) {
     script(src = HTMX_SCRIPT) { defer = true }
+    if (sse) script(src = HTMX_SSE_SCRIPT) { defer = true }
     if (tourCards) script(src = TOUR_RUN_SCRIPT) { defer = true }
     meta(name = "htmx-config", content = HTMX_CONFIG)
 }
