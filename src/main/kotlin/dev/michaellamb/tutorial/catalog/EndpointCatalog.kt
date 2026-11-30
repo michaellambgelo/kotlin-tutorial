@@ -524,7 +524,7 @@ internal val widgetCards: List<WidgetCard> = listOf(
 internal val healthCard = EndpointCard(
     method = "GET",
     path = "/health",
-    summary = "Liveness check used by the Docker HEALTHCHECK and the badge above.",
+    summary = "Liveness check used by the Docker HEALTHCHECK. (The badge above polls /ui/health, the same data as an HTML fragment.)",
     snippet = """
         get("/health") {
           val uptime = (System.currentTimeMillis() - startTimeMillis) / 1000
@@ -542,7 +542,7 @@ private val uncardedSummaries: Map<Pair<String, String>, String> = mapOf(
     ("POST" to "/demo-auth/token") to "Mint a demo JWT. Guards nothing — the real admin is admin.michaellamb.dev, behind Cloudflare Access.",
     ("GET" to "/demo-auth/decode") to "Read a JWT's claims WITHOUT the secret — signing is integrity, not confidentiality.",
     ("GET" to "/demo-auth/whoami") to "Requires a Bearer token; shows the validated principal.",
-    ("GET" to "/htmx") to "htmx demo — the home page's Run buttons, with the JavaScript deleted.",
+    ("GET" to "/htmx") to "The smallest htmx page — click a control, swap in a fragment, no hand-written JavaScript.",
     ("GET" to "/htmx/chapter/{name}") to "An HTML fragment for htmx to splice in — not a full document.",
     ("GET" to "/metrics") to "Prometheus scrape target — request timings recorded by the Micrometer plugin.",
     ("GET" to "/archive") to "Type-safe routing: the tour index, filtered from an @Resource class rather than call.parameters.",

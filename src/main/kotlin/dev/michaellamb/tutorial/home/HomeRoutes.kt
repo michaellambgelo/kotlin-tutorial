@@ -414,7 +414,9 @@ private fun kotlinx.html.FlowContent.notesPanel(notes: List<Note>, view: NotesVi
             ul("notes-list") {
                 id = "notes-list"
                 if (notes.isEmpty()) li("empty") { +"(no notes yet — create one)" }
-                notes.forEach { n ->
+                // Anyone can POST /notes, and this list is rendered on every page load: show the
+                // newest few and say so, rather than let the page grow without bound.
+                notes.take(NOTES_SHOWN).forEach { n ->
                     li {
                         span("note-title") { +n.title }
                         span("note-id") { +n.id.toString().take(8) }
@@ -430,10 +432,15 @@ private fun kotlinx.html.FlowContent.notesPanel(notes: List<Note>, view: NotesVi
                         }
                     }
                 }
+                if (notes.size > NOTES_SHOWN) {
+                    li("empty") { +"(showing the newest $NOTES_SHOWN of ${notes.size} — GET /notes has them all)" }
+                }
             }
         }
     }
 }
+
+private const val NOTES_SHOWN = 50
 
 private val PAGE_CSS = """
 :root {

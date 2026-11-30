@@ -12,6 +12,9 @@
  * hashing the rendered fragment and setting the header explicitly. It is installed here because the
  * distinction between "a freshness lifetime" (Cache-Control) and "a validator" (ETag) is the point.
  *
+ * Two paths get rules of their own: `/ui/` (the home page's fragments — never stored) and
+ * `/assets/` (vendored scripts with the version in the file name — a day, scripts only).
+ *
  * Kotlin note: `when` over a nullable subject (see /tour/control-flow), returning `null` for "no
  * opinion", which is how Ktor's options provider signals "some other handler decides".
  */
@@ -52,7 +55,10 @@ fun Application.configureHttp(adminHost: String? = adminHostFromEnv()) {
                 // write and every second; nothing should hold on to one.
                 path.startsWith("/ui/") -> CachingOptions(CacheControl.NoStore(null))
                 // Vendored scripts carry their version in the file name, so a new version is a new URL.
-                path.startsWith("/assets/") ->
+                // Scripts only, judged by what is actually being sent: a missing file's 404 (an error
+                // body, not a script) must not be remembered for a day. The status is not reliably
+                // set yet when this runs, so the content type is the test.
+                path.startsWith("/assets/") && outgoing.contentType?.contentSubtype == "javascript" ->
                     CachingOptions(CacheControl.MaxAge(ASSET_MAX_AGE_SECONDS, visibility = CacheControl.Visibility.Public))
                 // Matches the widgets' own 60s data TTL (WidgetSources) — the blog embeds these on every page view.
                 // An "unavailable" fragment gets a much shorter life, or the edge would keep serving

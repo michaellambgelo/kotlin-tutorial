@@ -12,6 +12,8 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.parameters
 import io.ktor.server.testing.ApplicationTestBuilder
 import io.ktor.server.testing.testApplication
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 import org.junit.jupiter.api.io.TempDir
@@ -68,6 +70,10 @@ class HomeHtmxTest {
         assertContains(script.headers[HttpHeaders.ContentType].orEmpty(), "javascript")
         assertContains(script.headers[HttpHeaders.CacheControl].orEmpty(), "max-age=86400")
         assertContains(script.bodyAsText(), "version:\"2.0.11\"")
+        // A missing file must not be cached for a day.
+        val missing = client.get("/assets/js/nope.js")
+        assertEquals(HttpStatusCode.NotFound, missing.status)
+        assertFalse("max-age" in missing.headers[HttpHeaders.CacheControl].orEmpty())
         for (path in listOf("/", "/htmx")) {
             val doc = client.page(path)
             assertEquals(listOf("/assets/js/htmx-2.0.11.min.js"), doc.select("script[src]").eachAttr("src"), path)
@@ -75,8 +81,9 @@ class HomeHtmxTest {
             assertContains(doc.selectFirst("meta[name=htmx-config]")!!.attr("content"), "\"422\"")
         }
         // A file server, not an API operation.
-        assertFalse("/assets" in client.get("/swagger/documentation.yaml").bodyAsText())
-        assertFalse("/ui/" in client.get("/swagger/documentation.yaml").bodyAsText())
+        val specPaths = Json.parseToJsonElement(client.get("/swagger/documentation.yaml").bodyAsText())
+            .jsonObject.getValue("paths").jsonObject.keys
+        assertTrue(specPaths.none { it.startsWith("/assets") || it.startsWith("/ui") }, "in the spec: $specPaths")
     }
 
     @Test
@@ -207,6 +214,17 @@ class HomeHtmxTest {
             assertEquals("That note no longer exists.", Jsoup.parseBodyFragment(again.bodyAsText()).selectFirst(".notes-notice")!!.text())
         }
         assertEquals(HttpStatusCode.Found, client.post("/ui/notes/$id/delete", htmx = false).status)
+    }
+
+    @Test
+    fun `the page shows the newest fifty notes however many exist`() = testApplication {
+        application { module() }
+        val client = browser()
+        repeat(53) { client.post("/ui/notes", htmx = false, "title" to "note $it", "body" to "") }
+        val doc = client.page()
+        assertEquals(50, doc.select("#notes-list .note-title").size)
+        assertEquals("note 52", doc.selectFirst("#notes-list .note-title")!!.text(), "newest first")
+        assertContains(doc.select("#notes-list li.empty").text(), "newest 50 of 53")
     }
 
     @Test
